@@ -1,6 +1,6 @@
 /* Look: a 1960s office form seen through coloured decoder lenses.
    carbon blue-violet ground, ledger-green paper, three lens inks (red, cyan, yellow). */
-@font-face { font-family: "Bureau"; src: url("../fonts/bureau-d0bd9aa4dc.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Bureau"; src: url("../fonts/bureau-26cdca65cc.woff2") format("woff2"); font-display: swap; }
 :root {
   --carbon: #1d2046;
   --carbon-2: #2a2e5f;
@@ -176,6 +176,10 @@ input[type=range] { accent-color: var(--ledger); width: 100%; }
 .right { display: flex; align-items: flex-start; gap: 4px; background: rgba(29,32,70,.86); border-radius: 4px; padding: 4px; }
 .right .team { display: grid; gap: 1px; padding: 6px 10px; font-size: 14px; }
 .help { position: absolute; left: 14px; top: 112px; display: grid; font-size: 14px; line-height: 1.7; text-shadow: 0 1px 3px #000, 0 0 10px #000; }
+/* centre of the view while the mouse turns it */
+.aim { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; border: 2px solid var(--ledger); box-shadow: 0 0 0 1px rgba(16,18,42,.7); opacity: .85; pointer-events: none; }
+.lookhint { position: absolute; left: 50%; top: 56%; transform: translateX(-50%); background: rgba(29,32,70,.9); padding: 9px 18px; border-radius: 4px; font-size: 16px; white-space: nowrap; pointer-events: none; animation: later .2s .5s both; }
+@keyframes later { from { opacity: 0; } }
 .timer { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font: 400 34px/1 var(--display); letter-spacing: .04em; background: rgba(29,32,70,.86); padding: 8px 18px; border-radius: 4px; font-variant-numeric: tabular-nums; }
 .timer.urgent { background: var(--red); color: var(--ink); }
 .bottom { display: grid; justify-items: center; gap: 12px; }
@@ -366,9 +370,9 @@ body:has(.report) #toasts { top: auto; bottom: 20px; }
 @keyframes toast { from { transform: translateY(-10px); opacity: 0; } }
 
 /* ---- big screens: keep the interface readable from a sofa ---- */
-@media (min-width: 1500px) and (min-height: 820px) { .hud, .timer, .coach, .prompt, .overlay, .page, #toasts { zoom: 1.3; } }
-@media (min-width: 2300px) and (min-height: 1250px) { .hud, .timer, .coach, .prompt, .overlay, .page, #toasts { zoom: 1.75; } }
-@media (min-width: 3400px) and (min-height: 1900px) { .hud, .timer, .coach, .prompt, .overlay, .page, #toasts { zoom: 2.6; } }
+@media (min-width: 1500px) and (min-height: 820px) { .hud, .timer, .coach, .prompt, .lookhint, .overlay, .page, #toasts { zoom: 1.3; } }
+@media (min-width: 2300px) and (min-height: 1250px) { .hud, .timer, .coach, .prompt, .lookhint, .overlay, .page, #toasts { zoom: 1.75; } }
+@media (min-width: 3400px) and (min-height: 1900px) { .hud, .timer, .coach, .prompt, .lookhint, .overlay, .page, #toasts { zoom: 2.6; } }
 
 /* ---- small screens ---- */
 @media (max-width: 860px) {
