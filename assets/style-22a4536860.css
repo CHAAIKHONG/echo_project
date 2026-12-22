@@ -392,6 +392,14 @@ body:has(.report) #toasts { top: auto; bottom: 20px; }
   .sheet { padding: 16px; }
   .field { grid-template-columns: 1fr; gap: 4px; }
 }
+@media (max-width: 700px) {
+  /* upright phones: the clock sits between the case and the buttons, the team goes below them */
+  .casecard { max-width: calc(50vw - 56px); }
+  .right { display: grid; grid-template-columns: 1fr auto; gap: 6px 0; padding: 0; background: none; max-width: 54vw; }
+  .right .x { background: rgba(29,32,70,.86); border-radius: 0; justify-self: end; }
+  .right .team li { overflow-wrap: anywhere; }
+  .right .team { grid-row: 2; grid-column: 1 / -1; background: rgba(29,32,70,.86); border-radius: 4px; }
+}
 .touch .prompt { left: auto; right: max(18px, env(safe-area-inset-right)); bottom: 168px; transform: none; padding: 18px 28px; }
 .touch .prompt:active { transform: translateY(1px); }
 .touch .lenses { justify-self: center; }
