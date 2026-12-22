@@ -1,44 +1,47 @@
-# ECHO · 回声
+# 盲区调查局 · Blindspot Bureau
 
-网页版合作调查解谜游戏。2–6 人，每个人看到的只是一部分线索，要靠沟通破关。
+你看到的只是一部分。说出来，拼起来，破案。
 
-- 3 条故事线 × 3 关 = 9 关
-- 3D 第一人称和 2D 俯视随时切换，电脑和手机都能玩
-- 中文 / English
-- 房间码联机、内置语音、文字聊天、团队笔记本、标记
-- 纯静态网页，不需要编译
+1–6 人合作侦探解谜，在浏览器里直接玩：**https://chaaikhong.github.io/echo_project/**
 
-## 设置联机（Firebase，免费）
+- 3 条故事线，9 个案子，15 种锁，答案每次都不同
+- 每日谜案（全世界同一份）和无限的随机悬案
+- 房间码联机、内置语音、聊天、共用笔记、标记；一个人也能玩，带三片镜片
+- 3D 第一人称和俯视随时切换，电脑和手机都行，中文 / English
 
-没设置时游戏是“本机测试模式”：只有同一个浏览器的多个标签页能互相看到。
+*A co-op detective puzzle game for 1–6 players. Every document can be read through only one colour of lens, so you have to talk. Plays in the browser, in English and Chinese.*
 
-1. 打开 https://console.firebase.google.com ，用 Google 账号登录，**创建项目**（Google Analytics 可以关掉）。
-2. 左侧 **Build → Authentication → Get started → Sign-in method**，启用 **Anonymous（匿名）**。
-3. 左侧 **Build → Realtime Database → Create database**，选离你近的地区（例如 Singapore），用 **locked mode**。
-4. 在 Database 的 **Rules** 页，把 `database.rules.json` 的内容贴进去，按 **Publish**。
-5. 项目设置（齿轮）→ **Your apps → Web（`</>`）**，注册应用，复制它给出的 `firebaseConfig`。
-6. 贴进 `js/firebase-config.js`，替换掉 `export const firebaseConfig = null;`。确认里面有 `databaseURL` 这一行。
-7. 在 **Authentication → Settings → Authorized domains** 加上 `你的用户名.github.io`。
+## 开发
 
-## 放到 GitHub Pages
-
-仓库里放这个文件夹的全部内容，然后 **Settings → Pages → Deploy from a branch → main / (root)**。
-
-## 本机运行
+需要 Node 24。
 
 ```
-npm start      # http://localhost:8173
-npm test       # 检查每一关在 2–6 人时都可解
+npm install
+npm start               # 打包并在 http://localhost:8173 打开
+npm test                # 每个案子在 2–6 人时都可解、答案唯一
+npm run e2e             # 用真的 Chrome 通关每个案子
+npm run e2e:online      # 两个浏览器经过 Firebase 一起通关
+npm run e2e:portal      # CrazyGames 版本，用模拟的 SDK
+npm run build           # dist/web，放到 gh-pages 分支
+npm run build:crazygames
 ```
 
-直接双击 `index.html` 打不开（浏览器不允许本地文件载入模块），要用上面的命令或 GitHub Pages。
+- `js/levels.js` 案子和故事，`js/puzzles.js` 谜题，`js/docs.js` 文件画面，`js/locks.js` 锁具
+- `js/scenery.js` 场景，`js/textures.js` 全部由程序画出来的材质，`js/audio.js` 全部由程序合成的音乐和音效
+- `js/platform.js` 网页、CrazyGames、桌面版的差别都在这里
+- 加案子：在 `js/levels.js` 某条故事线的 `levels` 里加一项，然后跑 `npm test`
+
+## 联机设置（Firebase）
+
+`js/firebase-config.js` 放 Firebase 网页设置，`database.rules.json` 放到 Realtime Database 的 Rules，并启用 Anonymous 登录。设成 `null` 就只剩单人和本机测试。
 
 ## 已知限制
 
-- 语音是玩家之间直连，只用公共 STUN 服务器；部分公司网络或手机网络可能连不上，这时改用文字聊天或微信语音。
-- 谜题答案在玩家浏览器里计算，懂代码的人可以作弊。适合朋友之间玩，不适合排行榜比赛。
-- 拿到房间码的人就能进大厅，房间数据不会自动清除。
+- 免费的 Firebase 方案同时最多 100 人连线。
+- 语音是玩家之间直连，有些公司或手机网络会连不上，这时用文字聊天。
+- 答案在玩家的浏览器里计算，懂程序的人可以作弊。
+- 拿到房间码的人就能进大厅。最后一个人从菜单离开时房间会删除；大家直接关掉网页的话，房间会留在数据库里。
 
-## 加关卡
+## 授权
 
-关卡和故事在 `js/levels.js`，谜题类型在 `js/puzzles.js`。往某条故事线的 `levels` 里加一项就会出现在大厅。加完跑 `npm test`。
+标题字体 ZCOOL QingKe HuangYou 使用 SIL Open Font License（`tools/fonts/OFL.txt`）。Three.js 使用 MIT，Firebase SDK 使用 Apache 2.0。

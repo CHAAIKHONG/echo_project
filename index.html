@@ -1,16 +1,21 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0d12">
-  <title>ECHO · 回声</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='5' fill='%23e0a85a'/><circle cx='16' cy='16' r='11' fill='none' stroke='%23e0a85a' stroke-width='2'/></svg>">
-  <link rel="stylesheet" href="css/style.css">
-  <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
-  <script type="module" src="js/main.js"></script>
+  <meta name="theme-color" content="#1d2046">
+  <title>Blindspot Bureau</title>
+  <meta name="description" content="A co-op detective puzzle game. Everyone sees only part of the evidence. Talk, piece it together, open the locks. Play solo or with 2-6 friends in the browser.">
+  <meta property="og:title" content="Blindspot Bureau · 盲区调查局">
+  <meta property="og:description" content="You only see part of it. Say it, piece it together, close the case. 每个人只看到一部分线索，说出来，拼起来，破案。">
+  <meta property="og:type" content="website">
+  <!--HEAD-->
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="%CSS%">
+  <script type="module" src="%JS%"></script>
 </head>
 <body>
+  <div id="backdrop"></div>
   <div id="app"></div>
   <div id="toasts" role="status" aria-live="polite"></div>
   <noscript>This game needs JavaScript. 本游戏需要开启 JavaScript。</noscript>

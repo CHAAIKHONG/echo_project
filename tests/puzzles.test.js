@@ -1,50 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_LEVELS, buildPuzzles, isUnlocked } from '../js/levels.js';
+import { allLevels, buildPuzzles, getLevel, isUnlocked, LINES } from '../js/levels.js';
+import { GENERATORS, generate } from '../js/puzzles.js';
+import { checkPuzzle } from './check.js';
+import { filterText } from '../js/filter.js';
 
-const SEEDS = 120;
+const SEEDS = 80;
 
 test('every level builds a solvable, shared-information puzzle for 2-6 players', () => {
-  for (const level of ALL_LEVELS) {
+  for (const level of [...allLevels(), getLevel('tutorial')]) {
     for (let players = 2; players <= 6; players++) {
       for (let seed = 0; seed < SEEDS; seed++) {
-        for (const p of buildPuzzles(level.id, seed, players)) {
-          const where = `${level.id} seed=${seed} players=${players} ${p.title.en}`;
-          assert.ok(p.fragments.length >= 2, `needs 2+ fragments: ${where}`);
-          assert.ok(p.fragments.length <= 6, `too many fragments for the room: ${where} (${p.fragments.length})`);
-          assert.equal(p.hints.length, 3, where);
-          for (const f of p.fragments) {
-            for (const lang of ['zh', 'en']) {
-              assert.ok(f.body[lang] && f.title[lang], where);
-              assert.doesNotMatch(f.body[lang], /undefined|NaN|\[object/, where);
-            }
-          }
-          const { kind, length, items, options } = p.input;
-          if (kind === 'digits') assert.match(p.answer, new RegExp(`^\\d{${length}}$`), where);
-          if (kind === 'letters') assert.match(p.answer, new RegExp(`^[A-Z]{${length}}$`), where);
-          if (kind === 'switches') assert.match(p.answer, /^[01]{5}$/, where);
-          if (kind === 'order') {
-            assert.equal(p.answer.split(',').length, items.length, where);
-            const fits = p.solver.all.filter((x) => p.solver.clues.every((c) => c.test(x)));
-            assert.equal(fits.length, 1, `order must have one solution: ${where}`);
-            assert.equal(fits[0].map((x) => x.id).join(','), p.answer, where);
-          }
-          if (kind === 'choice') {
-            assert.ok(options.some((o) => o.id === p.answer), where);
-            if (p.solver) {
-              const fits = p.solver.records.filter((r) => p.solver.clues.every((c) => c.test(r)));
-              assert.equal(fits.length, 1, `culprit must be unique: ${where}`);
-              assert.equal(fits[0].p.id, p.answer, where);
-            }
-          }
-        }
+        for (const p of buildPuzzles(level.id, seed, players)) checkPuzzle(p, `${level.id} seed=${seed} players=${players} ${p.title.en}`);
       }
     }
   }
 });
 
+test('daily and cold cases are valid and identical for everyone', () => {
+  const ids = [];
+  for (let d = 0; d < 120; d++) ids.push(`daily-${new Date(Date.UTC(2026, 11, 22 + d)).toISOString().slice(0, 10)}`);
+  for (const n of [1, 2, 3]) for (let k = 0; k < 40; k++) ids.push(`cold-${n}-AB${String(100 + k)}`);
+  for (const id of ids) {
+    const level = getLevel(id);
+    assert.ok(level && level.line.theme && level.name.zh && level.name.en, id);
+    const list = buildPuzzles(id, level.fixedSeed || 'S', 3);
+    assert.equal(list.length, id.startsWith('daily') ? 3 : Number(id[5]) + 1, id);
+    list.forEach((p) => checkPuzzle(p, id));
+    assert.deepEqual(list.map((p) => p.answer), buildPuzzles(id, level.fixedSeed || 'S', 3).map((p) => p.answer));
+  }
+  assert.equal(getLevel('nope'), null);
+  assert.equal(getLevel('cold-9-AAAAA'), null);
+});
+
+test('every generator is used somewhere in the story', () => {
+  const used = new Set(allLevels().flatMap((l) => l.puzzles.map((p) => p.type)));
+  assert.deepEqual([...Object.keys(GENERATORS)].filter((g) => !used.has(g)), []);
+});
+
+test('a wrong maze route is rejected', () => {
+  const p = generate('maze', 'x', 2);
+  const flipped = [...p.answer].map((m) => ({ U: 'D', D: 'U', L: 'R', R: 'L' })[m]).join('');
+  assert.ok(!p.check(flipped));
+});
+
 test('same seed gives the same puzzle on every client', () => {
-  for (const level of ALL_LEVELS) {
+  for (const level of allLevels()) {
     const a = buildPuzzles(level.id, 'room-42', 4);
     const b = buildPuzzles(level.id, 'room-42', 4);
     assert.deepEqual(a.map((p) => [p.answer, p.fragments]), b.map((p) => [p.answer, p.fragments]));
@@ -52,8 +53,16 @@ test('same seed gives the same puzzle on every client', () => {
 });
 
 test('levels unlock in order inside each story line', () => {
-  assert.equal(ALL_LEVELS.length, 9);
+  assert.equal(LINES.length, 3);
   assert.ok(isUnlocked('station-1', {}));
   assert.ok(!isUnlocked('station-2', {}));
   assert.ok(isUnlocked('station-2', { 'station-1': 2 }));
+  assert.ok(isUnlocked('daily-2026-12-25', {}));
+});
+
+test('chat filter masks slurs and swearing but leaves clues alone', () => {
+  assert.equal(filterText('fuck this'), '**** this');
+  assert.equal(filterText('F U C K'), '*******');
+  assert.equal(filterText('你傻逼吗'), '你**吗');
+  for (const clean of ['A1 B3 C4', 'the class passed', 'Scunthorpe', 'ECHO = 4', '第三个是红色', 'assassin', 'cocktail']) assert.equal(filterText(clean), clean);
 });

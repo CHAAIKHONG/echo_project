@@ -1,9 +1,9 @@
 // Room state sync. Two backends with the same interface:
 //   local    - localStorage + BroadcastChannel (several tabs of one browser; practice mode)
 //   firebase - Realtime Database + anonymous auth (real online play)
-// A room handle: watch(cb), get(), update({path: value}), push(path, value), present(), leave(), now()
+// A room handle: watch(cb), get(), update({path: value}), push(path, value), present(), now(),
+// leave(what): 'room' deletes the whole room, 'player' removes you, 'offline' keeps your seat for a rejoin
 
-const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const randomId = () => Math.random().toString(36).slice(2, 10);
 
 function setPath(root, path, value) {
@@ -21,6 +21,12 @@ export function localBackend() {
   let uid = sessionStorage.getItem('echo-uid');
   if (!uid) sessionStorage.setItem('echo-uid', (uid = 'p' + randomId()));
   const channel = new BroadcastChannel('echo-rooms');
+  // rooms left behind by closed tabs
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith('echo-room-')) continue;
+    const created = JSON.parse(localStorage.getItem(key))?.meta?.createdAt || 0;
+    if (Date.now() - created > 864e5) localStorage.removeItem(key);
+  }
 
   return {
     online: false,
@@ -56,11 +62,11 @@ export function localBackend() {
           window.addEventListener('pagehide', offline);
           handle.update({ [`players/${uid}/online`]: true });
         },
-        async leave(remove) {
+        async leave(what) {
           window.removeEventListener('pagehide', offline);
           channel.removeEventListener('message', onMessage);
           listener = null;
-          await handle.update(remove ? { [`players/${uid}`]: null } : { [`players/${uid}/online`]: false });
+          if (what === 'room') { localStorage.removeItem(key); channel.postMessage(code); } else await handle.update(what === 'player' ? { [`players/${uid}`]: null } : { [`players/${uid}/online`]: false, [`players/${uid}/left`]: true });
         },
       };
       const offline = () => write((s) => s.players?.[uid] && setPath(s, `players/${uid}/online`, false));
@@ -71,9 +77,9 @@ export function localBackend() {
 
 export async function firebaseBackend(config) {
   const [{ initializeApp }, auth, db] = await Promise.all([
-    import(SDK + 'firebase-app.js'),
-    import(SDK + 'firebase-auth.js'),
-    import(SDK + 'firebase-database.js'),
+    import('firebase/app'),
+    import('firebase/auth'),
+    import('firebase/database'),
   ]);
   const app = initializeApp(config);
   const session = auth.getAuth(app);
@@ -107,12 +113,13 @@ export async function firebaseBackend(config) {
             await db.set(mine, true);
           }));
         },
-        async leave(remove) {
+        async leave(what) {
           stops.forEach((stop) => stop());
           stops = [];
           await db.onDisconnect(mine).cancel();
-          if (remove) await db.remove(db.ref(database, `rooms/${code}/players/${uid}`));
-          else await db.set(mine, false);
+          if (what === 'room') await db.remove(root);
+          else if (what === 'player') await db.remove(db.ref(database, `rooms/${code}/players/${uid}`));
+          else await handle.update({ [`players/${uid}/online`]: false, [`players/${uid}/left`]: true });
         },
       };
       return handle;

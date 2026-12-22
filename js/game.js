@@ -1,18 +1,29 @@
-// In-match screen: HUD, documents, locks, notebook, chat, hints and world wiring.
+// In-match screen: HUD, documents, locks, notes, chat, hints, lenses, tutorial and world wiring.
 import { createWorld } from './world.js';
-import { buildPuzzles, getLevel, MATCH_SECONDS, WRONG_PENALTY_SECONDS, HINT_DELAY_SECONDS } from './levels.js';
-import { T, t, toggleLang, QUICK } from './i18n.js';
-import { h, toast, PLAYER_COLORS } from './dom.js';
+import { buildPuzzles, getLevel, levelSeconds, WRONG_PENALTY_SECONDS, HINT_DELAY_SECONDS } from './levels.js';
+import { makeRng } from './puzzles.js';
+import { T, t, QUICK } from './i18n.js';
+import { h, put, toast, PLAYER_COLORS } from './dom.js';
+import { documentView, scrambled } from './docs.js';
+import { lockView } from './locks.js';
+import { audio } from './audio.js';
+import { platform } from './platform.js';
+import { filterText } from './filter.js';
+import { getSettings, recordMemo } from './store.js';
 
-const PRACTICE_SLOTS = 3;
+const SOLO_LENSES = 3;
+const LOOKS = ['desk', 'screen', 'case'];
+const ECHO_SPOTS = [[-2.6, 3.4], [2.6, 3.5], [0, -2.6], [-2.4, -3.6], [3, 0.2]];
 const values = (o) => Object.values(o || {});
 
 export function secondsLeft(state, now) {
+  const level = getLevel(state.meta.levelId);
+  if (level.untimed) return Infinity;
   const end = state.meta.endedAt || now;
-  return MATCH_SECONDS - (end - state.meta.startedAt) / 1000 - values(state.wrong).length * WRONG_PENALTY_SECONDS;
+  return levelSeconds(level) + (state.meta.bonus || 0) - (end - state.meta.startedAt) / 1000 - values(state.wrong).length * WRONG_PENALTY_SECONDS;
 }
-export const clock = (s) => {
-  const v = Math.max(0, Math.ceil(s));
+export const clock = (sec) => {
+  const v = Math.max(0, Math.ceil(sec));
   return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`;
 };
 
@@ -21,16 +32,22 @@ export function createGame(root, ctx) {
   let state = ctx.state;
   const { levelId, seed } = state.meta;
   const level = getLevel(levelId);
+  const { theme } = level.line;
+  const tutorial = level.id === 'tutorial';
+  const settings = getSettings();
+  const touch = platform.touch;
   const roster = Array.from(state.meta.roster);
-  const slots = practice ? PRACTICE_SLOTS : Math.max(2, roster.length);
+  const slots = practice ? SOLO_LENSES : Math.max(2, roster.length);
   const puzzles = buildPuzzles(levelId, seed, slots);
   let slot = Math.max(0, roster.indexOf(uid));
-  let mode = localStorage.getItem('echo-view') || '3d';
-  let panel = null; // { el, refresh }
+  let mode = platform.storage.get('echo-view') || '3d';
+  if (tutorial) mode = '3d';
+  let panel = null; // { el, refresh, key, lock }
   let cooldownUntil = 0;
   const startedSeen = room.now();
   const seenChat = new Set(Object.keys(state.chat || {}));
   const seenPings = new Set(Object.keys(state.pings || {}));
+  let wrongSeen = values(state.wrong).length;
 
   const solvedCount = () => {
     let n = 0;
@@ -38,7 +55,7 @@ export function createGame(root, ctx) {
     return n;
   };
   const player = (id) => state.players?.[id];
-  const nameOf = (id) => player(id)?.name || '?';
+  const nameOf = (id) => filterText(player(id)?.name || '?');
   const colorOfSlot = (i) => PLAYER_COLORS[i % PLAYER_COLORS.length];
   const colorOf = (id) => colorOfSlot(Math.max(0, roster.indexOf(id)));
 
@@ -47,214 +64,227 @@ export function createGame(root, ctx) {
     const base = (i + j) % slots;
     if (practice) return base;
     for (let k = 0; k < slots; k++) {
-      const s = (base + k) % slots;
-      if (player(roster[s])?.online) return s;
+      const n = (base + k) % slots;
+      if (player(roster[n])?.online) return n;
     }
     return base;
   }
 
   const objects = puzzles.flatMap((p, i) => [
-    { id: `lock-${i}`, kind: 'lock', room: i, puzzle: i, label: '🔒' },
-    ...p.fragments.map((_, j) => ({ id: `doc-${i}-${j}`, kind: 'doc', room: i, puzzle: i, frag: j, spot: j, label: String(j + 1) })),
+    { id: `lock-${i}`, kind: 'lock', room: i, puzzle: i },
+    ...p.fragments.map((_, j) => ({ id: `doc-${i}-${j}`, kind: 'doc', room: i, puzzle: i, frag: j, spot: j, label: String(j + 1), look: LOOKS[(i + j) % 3] })),
   ]);
+  // one hidden echo per story case, visible through a single lens
+  const rng = makeRng(`echo:${levelId}:${seed}`);
+  const echo = level.memo ? { id: 'echo', kind: 'echo', room: rng.int(puzzles.length), at: rng.pick(ECHO_SPOTS), slot: rng.int(slots) } : null;
+  let echoHeard = false;
+  if (echo) objects.push(echo);
 
+  // ---- layout ----
   const stage = h('div', { class: 'stage' });
+  const tint = h('div', { class: 'tint' });
   const hud = h('div', { class: 'hud' });
-  const timer = h('div', { class: 'timer' });
-  const prompt = h('button', { class: 'prompt', onclick: () => inspect(world.nearest()) });
+  const timer = h('div', { class: 'timer', role: 'timer' });
+  const coach = h('div', { class: 'coach', hidden: true });
+  const prompt = h('button', { class: 'prompt', hidden: true, onclick: () => inspect(world.nearest()) });
   const stickKnob = h('i');
-  const stickBase = h('div', { class: 'stick' }, stickKnob);
-  const overlay = h('div', { class: 'overlay hidden' });
-  root.replaceChildren(h('div', { class: 'game' }, stage, hud, timer, prompt, stickBase, overlay));
+  const stickBase = h('div', { class: 'stick', hidden: !touch }, stickKnob);
+  const overlay = h('div', { class: 'overlay', hidden: true, onpointerdown: (e) => e.target === overlay && close() });
+  root.replaceChildren(h('div', { class: `game ${touch ? 'touch' : ''}`, style: `--lens:${colorOfSlot(slot)}` }, stage, tint, hud, timer, coach, prompt, stickBase, overlay));
+  const gameEl = root.firstChild;
 
   let world;
   try {
-    world = createWorld(stage, { theme: level.line.theme, rooms: puzzles.length, objects, onTap: (id) => inspect(id) });
+    world = createWorld(stage, {
+      theme, rooms: puzzles.length, objects, touch,
+      quality: settings.quality, sensitivity: settings.sensitivity, calm: settings.calm,
+      onTap: (id) => inspect(id), onStep: () => audio.play('step', theme.kit),
+    });
   } catch (error) {
     console.error(error);
-    root.replaceChildren(h('p', { class: 'notice' }, t('noWebgl')));
-    return { update() {}, dispose() {} };
+    root.replaceChildren(h('main', { class: 'page' }, h('p', { class: 'notice' }, t('noWebgl')), h('button', { onclick: ctx.onLeave }, t('home'))));
+    return { update() {}, redraw() {}, dispose() {} };
   }
-  world.pose.x = (slot % 3 - 1) * 1.2;
-  world.pose.z = 3 - Math.floor(slot / 3);
+  world.pose.x = practice ? 0 : (slot % 3 - 1) * 1.2;
+  world.pose.z = 3.4 - Math.floor(slot / 3);
   world.setMode(mode);
   world.setSelf(nameOf(uid), colorOfSlot(slot));
+  audio.music(theme.music);
+  platform.play();
 
   // ---- panels ----
   function close() {
-    panel?.el.remove();
+    if (!panel) return;
+    panel.el.remove();
     panel = null;
-    overlay.classList.add('hidden');
+    overlay.hidden = true;
     world.setEnabled(true);
   }
-  function open(title, body, refresh) {
+  function open(title, body, { refresh, key, wide, aside } = {}) {
     panel?.el.remove();
-    const el = h('div', { class: 'panel' },
-      h('header', null, h('h2', null, title), h('button', { class: 'ghost', onclick: close }, t('close'))),
-      body);
+    const el = h('section', { class: `panel ${wide ? 'wide' : ''}`, role: 'dialog', 'aria-label': title, tabindex: '-1' },
+      h('header', null, h('h2', null, title), h('button', { class: 'x', 'aria-label': t('close'), onclick: () => { audio.play('click'); close(); } }, '✕')),
+      h('div', { class: 'panelbody' }, body, aside || null));
     overlay.append(el);
-    overlay.classList.remove('hidden');
+    overlay.hidden = false;
     world.setEnabled(false);
-    panel = { el, refresh };
+    panel = { el, refresh, key };
     refresh?.();
+    el.focus({ preventScroll: true });
   }
 
   function inspect(id) {
     const o = objects.find((x) => x.id === id);
     if (!o) return;
-    if (o.kind === 'doc') return openDocument(o);
-    openLock(o.puzzle);
+    if (o.kind === 'doc') openDocument(o);
+    else if (o.kind === 'echo') hearEcho();
+    else openLock(o.puzzle);
+  }
+
+  function hearEcho() {
+    if (echoHeard) return;
+    echoHeard = true;
+    world.setShown('echo', false);
+    audio.play('echo');
+    room.update({ echo: uid }); // teammates get it in their files too
+    const fresh = recordMemo(levelId);
+    open(t('echoFound'), h('div', { class: 'memo' }, h('blockquote', null, T(level.memo)), h('p', { class: 'small' }, t('echoSaved'))));
+    ctx.onAwards(fresh);
   }
 
   function openDocument(o) {
     const fragment = puzzles[o.puzzle].fragments[o.frag];
     const owner = ownerSlot(o.puzzle, o.frag);
-    if (owner === slot) return open(T(fragment.title), h('pre', { class: 'doc' }, T(fragment.body)));
-    const name = practice ? t('perspective', { n: owner + 1 }) : nameOf(roster[owner]);
-    open(t('clue'), h('div', null,
-      h('div', { class: 'cipherblock', style: `color:${colorOfSlot(owner)}` }, '⟟⍜⌖ ⏃⌇⟒ ⋏⍜⏁\n⍙⊑⏃⏁ ⊬⍜⎍ ⌇⟒⟒'),
-      h('p', null, t('lockedClue', { name }))));
+    if (owner === slot) {
+      audio.play('paper');
+      step.read.add(o.id);
+      return open(T(fragment.title), h('div', { class: 'reveal', style: `--lens:${colorOfSlot(slot)}` }, documentView(fragment)));
+    }
+    audio.play('paper');
+    step.blocked = true;
+    const body = h('div', { class: 'blocked' }, scrambled(colorOfSlot(owner)),
+      h('p', null, h('span', { class: 'lensdot', style: `background:${colorOfSlot(owner)}` }), practice ? t('lockedSolo') : t('lockedClue', { name: nameOf(roster[owner]) })),
+      practice ? h('button', { class: 'primary', style: `--go:${colorOfSlot(owner)}`, onclick: () => { setLens(owner); openDocument(o); } }, t('useLens', { n: owner + 1 })) : null);
+    return open(t('clue'), body);
+  }
+
+  function noteList(withDelete) {
+    const notes = Object.entries(state.notes || {});
+    if (!notes.length) return [h('li', { class: 'muted' }, t('emptyNotes'))];
+    return notes.map(([key, n]) => h('li', null,
+      practice ? null : h('b', { style: `color:${colorOf(n.by)}` }, nameOf(n.by)), h('span', null, filterText(n.text)),
+      withDelete ? h('button', { class: 'x', 'aria-label': t('erase'), onclick: () => room.update({ [`notes/${key}`]: null }) }, '✕') : null));
   }
 
   function openLock(i) {
     const puzzle = puzzles[i];
-    const body = h('div', { class: 'lock' }, h('p', null, T(puzzle.lock)));
     if (state.solved?.[i]) return open(T(puzzle.title), h('p', null, t('solvedAlready')));
-    const { kind, length, items, options } = puzzle.input;
-    let read;
-    if (kind === 'digits' || kind === 'letters') {
-      const input = h('input', {
-        class: 'code', maxlength: length, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false',
-        inputmode: kind === 'digits' ? 'numeric' : 'text', placeholder: '•'.repeat(length),
-        onkeydown: (e) => e.key === 'Enter' && submit(),
-      });
-      read = () => input.value.trim().toUpperCase();
-      body.append(input);
-      setTimeout(() => input.focus(), 30);
-    } else if (kind === 'switches') {
-      const on = [0, 0, 0, 0, 0];
-      body.append(h('div', { class: 'row' }, on.map((_, k) => h('button', {
-        class: 'switch', 'aria-pressed': 'false',
-        onclick: (e) => {
-          on[k] ^= 1;
-          e.currentTarget.setAttribute('aria-pressed', String(Boolean(on[k])));
-        },
-      }, 'ABCDE'[k]))));
-      read = () => on.join('');
-    } else if (kind === 'order') {
-      const picked = [];
-      const list = h('ol', { class: 'picked' });
-      const pool = h('div', { class: 'row wrap' });
-      const draw = () => {
-        list.replaceChildren(...picked.map((x) => h('li', null, T(x))));
-        pool.replaceChildren(...items.filter((x) => !picked.includes(x)).map((x) => h('button', { onclick: () => { picked.push(x); draw(); } }, T(x))));
-      };
-      draw();
-      body.append(h('p', { class: 'muted' }, t('tapOrder')), pool, list,
-        h('button', { class: 'ghost', onclick: () => { picked.length = 0; draw(); } }, t('reset')));
-      read = () => picked.map((x) => x.id).join(',');
-    } else {
-      let choice = '';
-      const row = h('div', { class: 'row wrap' }, options.map((o) => h('button', {
-        'aria-pressed': 'false',
-        onclick: (e) => {
-          choice = o.id;
-          [...row.children].forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
-        },
-      }, T(o))));
-      body.append(row);
-      read = () => choice;
-    }
-
+    if (i > solvedCount()) return undefined;
+    const device = lockView(puzzle.input);
+    const go = h('button', { class: 'primary big', onclick: submit }, t('submit'));
     function submit() {
-      const answer = read();
-      const incomplete = !answer
-        || ((kind === 'digits' || kind === 'letters') && answer.length !== length)
-        || (kind === 'order' && answer.split(',').length !== items.length);
-      if (incomplete || state.solved?.[i] || state.meta.status !== 'playing') return;
+      if (!device.full() || state.solved?.[i] || state.meta.status !== 'playing') return undefined;
       if (room.now() < cooldownUntil) return toast(t('wait'));
-      if (answer === puzzle.answer) {
+      const answer = device.read();
+      if (puzzle.check ? puzzle.check(answer) : answer === puzzle.answer) {
         close();
-        toast(t('opened'));
         const map = { [`solved/${i}`]: { by: uid, at: room.now() } };
         if (i === puzzles.length - 1) Object.assign(map, { 'meta/status': 'won', 'meta/endedAt': room.now() });
         room.update(map);
       } else {
-        cooldownUntil = room.now() + 5000;
-        toast(t('wrong'));
+        cooldownUntil = room.now() + (tutorial ? 1000 : 4000);
+        const box = panel.el;
+        box.classList.remove('shake');
+        requestAnimationFrame(() => box.classList.add('shake'));
         room.push('wrong', { by: uid, puzzle: i, at: room.now() });
       }
+      return undefined;
     }
-    body.append(h('button', { class: 'primary', onclick: submit }, t('submit')));
-    open(T(puzzle.title), body);
+    const notes = h('ul', { class: 'list' });
+    const aside = values(state.notes).length ? h('aside', { class: 'locknotes' }, h('h3', null, t('notebook')), notes) : null;
+    open(T(puzzle.title), h('div', { class: 'lock' }, h('p', null, T(puzzle.lock)), device.el, go), {
+      wide: true,
+      aside,
+      refresh: () => aside && notes.replaceChildren(...noteList(false)),
+      key: (e) => {
+        if (e.key === 'Enter') { if (document.activeElement?.tagName !== 'BUTTON') { submit(); return true; } return false; }
+        return device.key?.(e) || false;
+      },
+    });
     panel.lock = i;
+    return undefined;
   }
 
   function openNotebook() {
+    audio.play('paper');
     const list = h('ul', { class: 'list' });
-    const input = h('input', { maxlength: 200, placeholder: t('notePh') });
+    const input = h('input', { maxlength: 200, placeholder: practice ? '' : t('notePh'), 'aria-label': t('notebook') });
     const add = (e) => {
       e.preventDefault();
       const text = input.value.trim();
       if (!text) return;
       input.value = '';
-      room.push('notes', { by: uid, text, at: room.now() });
+      room.push('notes', { by: uid, text: filterText(text), at: room.now() });
     };
-    open(t('notebook'), h('div', null, list, h('form', { class: 'row', onsubmit: add }, input, h('button', { class: 'primary' }, t('add')))), () => {
-      const notes = Object.entries(state.notes || {});
-      list.replaceChildren(...(notes.length ? notes.map(([key, n]) => h('li', null,
-        h('b', { style: `color:${colorOf(n.by)}` }, nameOf(n.by)), ' ', String(n.text),
-        h('button', { class: 'ghost small', 'aria-label': 'delete', onclick: () => room.update({ [`notes/${key}`]: null }) }, '✕'),
-      )) : [h('li', { class: 'muted' }, t('emptyNotes'))]));
-    });
+    open(t('notebook'), h('div', null, list, h('form', { class: 'row', onsubmit: add }, input, h('button', { class: 'primary' }, t('add')))), { refresh: () => list.replaceChildren(...noteList(true)) });
+    if (!touch) input.focus();
   }
 
-  const chatText = (m) => (m.quick && QUICK[m.quick] ? t(m.quick) : String(m.text || ''));
+  const chatText = (m) => (m.quick && QUICK[m.quick] ? t(m.quick) : platform.settings.disableChat ? '…' : filterText(m.text || ''));
 
   function openChat() {
     const list = h('ul', { class: 'list chatlog' });
-    const input = h('input', { maxlength: 200, placeholder: t('typeMsg') });
+    const input = h('input', { maxlength: 200, placeholder: t('typeMsg'), 'aria-label': t('chat') });
     const sendText = (e) => {
       e.preventDefault();
       const text = input.value.trim();
       if (!text) return;
       input.value = '';
-      room.push('chat', { by: uid, text, at: room.now() });
+      room.push('chat', { by: uid, text: filterText(text), at: room.now() });
     };
     const quick = h('div', { class: 'row wrap' }, Object.keys(QUICK).map((key) => h('button', {
-      class: 'small', onclick: () => room.push('chat', { by: uid, quick: key, at: room.now() }),
+      class: 'chip', onclick: () => room.push('chat', { by: uid, quick: key, at: room.now() }),
     }, t(key))));
-    open(t('chat'), h('div', null, list, quick, h('form', { class: 'row', onsubmit: sendText }, input, h('button', { class: 'primary' }, t('send')))), () => {
-      list.replaceChildren(...values(state.chat).slice(-50).map((m) => h('li', null,
-        h('b', { style: `color:${colorOf(m.by)}` }, nameOf(m.by)), ' ', chatText(m))));
-      list.scrollTop = list.scrollHeight;
+    const typed = platform.settings.disableChat ? h('p', { class: 'small' }, t('chatOff')) : h('form', { class: 'row', onsubmit: sendText }, input, h('button', { class: 'primary' }, t('send')));
+    open(t('chat'), h('div', null, list, quick, typed), {
+      refresh: () => {
+        list.replaceChildren(...values(state.chat).slice(-50).map((m) => h('li', null, h('b', { style: `color:${colorOf(m.by)}` }, nameOf(m.by)), h('span', null, chatText(m)))));
+        list.scrollTop = list.scrollHeight;
+      },
     });
+    if (!touch) input.focus();
   }
 
   function openHints() {
     const i = Math.min(solvedCount(), puzzles.length - 1);
-    const box = h('div');
+    const box = h('div', { class: 'hintbox' });
     let drawn = '';
-    open(`${t('hints')} · ${T(puzzles[i].title)}`, box, () => {
-      const since = state.solved?.[i - 1]?.at || state.meta.startedAt;
-      const elapsed = (room.now() - since) / 1000;
-      const wrongs = values(state.wrong).filter((w) => w.puzzle === i).length;
-      const rows = [];
-      for (let k = 0; k < 3; k++) {
-        if (state.hints?.[i]?.[k]) { rows.push(['shown', k]); continue; }
-        const delay = HINT_DELAY_SECONDS * (k + 1);
-        rows.push(elapsed >= delay || wrongs > k ? ['ready', k] : ['wait', k, Math.ceil(delay - elapsed)]);
-        break;
-      }
-      const key = JSON.stringify(rows);
-      if (key === drawn) return;
-      drawn = key;
-      box.replaceChildren(...rows.map(([kind, k, s]) => {
-        if (kind === 'shown') return h('p', { class: 'hint' }, T(puzzles[i].hints[k]));
-        if (kind === 'wait') return h('p', { class: 'muted' }, t('hintWait', { s }));
-        return h('button', { class: 'primary', onclick: () => room.update({ [`hints/${i}/${k}`]: true }) }, t('askHint', { n: k + 1 }));
-      }));
+    open(t('hints'), box, {
+      refresh: () => {
+        const since = state.solved?.[i - 1]?.at || state.meta.startedAt;
+        const elapsed = (room.now() - since) / 1000;
+        const wrongs = values(state.wrong).filter((w) => w.puzzle === i).length;
+        const rows = [];
+        for (let k = 0; k < 3; k++) {
+          if (state.hints?.[i]?.[k]) { rows.push(['shown', k]); continue; }
+          const delay = tutorial ? 0 : HINT_DELAY_SECONDS * (k + 1);
+          rows.push(elapsed >= delay || wrongs > k ? ['ready', k] : ['wait', k, Math.ceil(delay - elapsed)]);
+          break;
+        }
+        const key = JSON.stringify(rows);
+        if (key === drawn) return;
+        drawn = key;
+        box.replaceChildren(h('h3', null, T(puzzles[i].title)), ...rows.map(([kind, k, sec]) => {
+          if (kind === 'shown') return h('p', { class: 'hint' }, T(puzzles[i].hints[k]));
+          if (kind === 'wait') return h('p', { class: 'small' }, t('hintWait', { s: sec }));
+          return h('button', { class: 'primary', onclick: () => { audio.play('hint'); room.update({ [`hints/${i}/${k}`]: true }); } }, t('askHint', { n: k + 1 }));
+        }), h('p', { class: 'small' }, t('hintCost')));
+      },
     });
+  }
+
+  function askLeave() {
+    open(t('leave'), h('div', { class: 'stack' }, h('p', null, t('leaveSure')), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: close }, t('stay')), h('button', { onclick: ctx.onLeave }, t('leave')))));
   }
 
   function ping() {
@@ -265,45 +295,79 @@ export function createGame(root, ctx) {
 
   function switchView() {
     mode = mode === '3d' ? '2d' : '3d';
-    localStorage.setItem('echo-view', mode);
+    platform.storage.set('echo-view', mode);
     world.setMode(mode);
     drawHud();
+  }
+
+  function setLens(next) {
+    if (!practice || next === slot || next >= slots) return;
+    slot = next;
+    step.lens = true;
+    audio.play('lens');
+    gameEl.style.setProperty('--lens', colorOfSlot(slot));
+    tint.classList.remove('swap');
+    requestAnimationFrame(() => tint.classList.add('swap'));
+    world.setSelf(nameOf(uid), colorOfSlot(slot));
+    drawHud();
+    markers();
   }
 
   // ---- HUD ----
   function drawHud() {
     const n = Math.min(solvedCount() + 1, puzzles.length);
-    const team = practice
-      ? h('button', { class: 'small', onclick: () => { slot = (slot + 1) % slots; drawHud(); markers(); } },
-        h('span', { class: 'dot', style: `background:${colorOfSlot(slot)}` }), t('perspective', { n: slot + 1 }))
-      : h('ul', { class: 'team' }, roster.map((id, i) => h('li', { class: player(id)?.online ? '' : 'off' },
-        h('span', { class: 'dot', style: `background:${colorOfSlot(i)}` }),
-        nameOf(id), id === uid ? ` (${t('you')})` : '',
-        player(id)?.voice && player(id)?.online ? (player(id).muted ? ' 🔇' : ' 🎤') : '',
-        player(id)?.online ? '' : ` · ${t('offline')}`)));
-    const voiceButton = practice ? null : h('button', { onclick: onVoice },
-      !voice.on ? t('voiceOn') : voice.muted ? t('unmute') : t('mute'));
-    hud.replaceChildren(
+    const team = practice ? null : h('ul', { class: 'team' }, roster.map((id, i) => h('li', { class: player(id)?.online ? '' : 'off' },
+      h('span', { class: 'lensdot', style: `background:${colorOfSlot(i)}` }),
+      nameOf(id), id === uid ? ` (${t('you')})` : '',
+      player(id)?.voice && player(id)?.online ? (player(id).muted ? ' 🔇' : ' 🎤') : '',
+      player(id)?.online ? '' : `, ${t('offline')}`)));
+    const lenses = practice ? h('div', { class: 'lenses', role: 'group' }, Array.from({ length: slots }, (_, i) => h('button', {
+      class: 'lensbtn', style: `--c:${colorOfSlot(i)}`, 'aria-pressed': String(i === slot), 'aria-label': t('lens', { n: i + 1 }), onclick: () => setLens(i),
+    }, h('span', null, String(i + 1))))) : null;
+    const tool = (label, key, action) => h('button', { class: 'tool', onclick: () => { audio.play('click'); action(); } }, label, touch ? null : h('kbd', null, key));
+    const voiceLabel = !voice.on ? t('voiceOn') : voice.muted ? t('unmute') : t('mute');
+    put(hud,
       h('div', { class: 'top' },
-        h('div', { class: 'card' }, h('strong', null, T(level.name)), h('span', null, t('objective', { n, total: puzzles.length })), h('span', { class: 'muted help' }, t('help'))),
-        h('div', { class: 'card' }, team)),
-      h('nav', { class: 'bar' },
-        h('button', { onclick: switchView }, mode === '3d' ? t('view2d') : t('view3d')),
-        h('button', { onclick: openNotebook }, t('notebook')),
-        h('button', { onclick: openChat }, t('chat')),
-        h('button', { onclick: openHints }, t('hints')),
-        h('button', { onclick: ping }, t('ping')),
-        voiceButton,
-        h('button', { onclick: () => { toggleLang(); close(); drawHud(); } }, '中/EN'),
-        h('button', { class: 'ghost', onclick: ctx.onLeave }, t('leave'))),
+        h('div', { class: 'casecard' }, h('strong', null, T(level.name)), h('span', null, t('lockOf', { n, total: puzzles.length })),
+          h('div', { class: 'pips' }, puzzles.map((_, i) => h('i', { class: state.solved?.[i] ? 'done' : '' })))),
+        h('div', { class: 'right' }, team, h('button', { class: 'x', 'aria-label': t('settings'), onclick: ctx.onSettings }, '⚙'), h('button', { class: 'x', 'aria-label': t('leave'), onclick: askLeave }, '✕'))),
+      touch || tutorial ? null : h('p', { class: 'help' }, t(practice ? 'helpSolo' : 'helpKeys').split('|').map((x) => h('span', null, x))),
+      h('div', { class: 'bottom' }, lenses, h('nav', { class: 'bar' },
+        tutorial ? null : tool(mode === '3d' ? t('view2d') : t('view3d'), 'V', switchView),
+        tool(t('notebook'), 'N', openNotebook),
+        practice ? null : tool(t('chat'), 'T', openChat),
+        tool(t('hints'), 'H', openHints),
+        practice ? null : tool(t('ping'), 'Q', ping),
+        practice || !platform.voice ? null : h('button', { class: 'tool', onclick: onVoice }, voiceLabel))),
     );
   }
 
   function markers() {
     for (const o of objects) {
       if (o.kind === 'doc') world.setMarker(o.id, colorOfSlot(ownerSlot(o.puzzle, o.frag)));
-      else world.setMarker(o.id, state.solved?.[o.puzzle] ? '#69db7c' : '#ff4d4d');
+      else if (o.kind === 'echo') {
+        world.setMarker(o.id, colorOfSlot(o.slot));
+        world.setShown(o.id, !echoHeard && (o.slot === slot || (!practice && !player(roster[o.slot])?.online)));
+      } else world.setMarker(o.id, state.solved?.[o.puzzle] ? '#38e08a' : '#ff5a4a');
     }
+  }
+
+  // ---- tutorial ----
+  const step = { n: tutorial ? 1 : 0, read: new Set(), lens: false, blocked: false };
+  function coachStep() {
+    if (!step.n) return;
+    const { travelled, turned } = world.activity;
+    if (step.n === 1 && travelled > 1.2 && (turned > 0.25 || travelled > 4)) step.n = 2;
+    if (step.n === 2 && (step.read.size || step.blocked)) step.n = 3;
+    if (step.n === 3 && step.read.size >= puzzles[0].fragments.length) step.n = 4;
+    if (step.shown === step.n) return;
+    step.shown = step.n;
+    coach.hidden = false;
+    put(coach, h('p', null, t(`tut${step.n}`)),
+      step.n === 1 ? h('p', { class: 'small' }, t(touch ? 'tut1touch' : 'tut1keys')) : null,
+      h('button', { class: 'link', onclick: ctx.onSkip }, t('skip')));
+    coach.classList.remove('pop');
+    requestAnimationFrame(() => coach.classList.add('pop'));
   }
 
   // ---- touch joystick ----
@@ -316,7 +380,7 @@ export function createGame(root, ctx) {
     if (len > 1) { x /= len; y /= len; }
     world.stick.x = x;
     world.stick.y = y;
-    stickKnob.style.transform = `translate(${x * 32}px, ${y * 32}px)`;
+    stickKnob.style.transform = `translate(${x * 36}px, ${y * 36}px)`;
   };
   const endStick = () => {
     stickId = null;
@@ -330,24 +394,43 @@ export function createGame(root, ctx) {
 
   const onKey = (e) => {
     if (e.code === 'Escape') return close();
-    if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) || e.repeat || panel) return;
-    const actions = { KeyE: () => inspect(world.nearest()), KeyV: switchView, KeyN: openNotebook, KeyT: openChat, KeyH: openHints, KeyQ: ping };
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return undefined;
+    if (panel) {
+      if (panel.key?.(e)) e.preventDefault();
+      else if (e.code === 'KeyE' && panel.lock === undefined && !e.repeat) { e.preventDefault(); close(); }
+      return undefined;
+    }
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return undefined;
+    const actions = { KeyE: () => inspect(world.nearest()), KeyV: tutorial ? null : switchView, KeyN: openNotebook, KeyT: practice ? null : openChat, KeyH: openHints, KeyQ: practice ? null : ping, Digit1: () => setLens(0), Digit2: () => setLens(1), Digit3: () => setLens(2) };
     if (actions[e.code]) { e.preventDefault(); actions[e.code](); }
+    return undefined;
   };
   window.addEventListener('keydown', onKey);
 
   // ---- loop ----
   let sent = '';
+  let promptKey = '';
+  let lastBeat = 0;
   const loop = setInterval(() => {
     const left = secondsLeft(state, room.now());
-    timer.textContent = clock(left);
-    timer.classList.toggle('urgent', left < 120);
-    if (left <= 0 && state.meta.status === 'playing' && actingHost() === uid) {
-      room.update({ 'meta/status': 'lost', 'meta/endedAt': room.now() });
+    timer.hidden = left === Infinity;
+    if (left !== Infinity) {
+      timer.textContent = clock(left);
+      timer.classList.toggle('urgent', left < 120);
+      if (left < 60 && left > 0 && Math.ceil(left) !== lastBeat) { lastBeat = Math.ceil(left); audio.play('heart'); }
+      if (left <= 0 && state.meta.status === 'playing' && actingHost() === uid) room.update({ 'meta/status': 'lost', 'meta/endedAt': room.now() });
     }
     const id = panel ? null : world.nearest();
-    prompt.hidden = !id;
-    if (id) prompt.textContent = `${t('interact')}  [E]`;
+    const key = id || '';
+    if (key !== promptKey) {
+      promptKey = key;
+      prompt.hidden = !id;
+      if (id) {
+        const { kind } = objects.find((o) => o.id === id);
+        put(prompt, t(kind === 'lock' ? 'operate' : kind === 'echo' ? 'listen' : 'interact'), touch ? null : h('kbd', null, 'E'));
+      }
+    }
+    coachStep();
     const { x, z, yaw } = world.pose;
     const pos = [Math.round(x * 20) / 20, Math.round(z * 20) / 20, Math.round(yaw * 20) / 20];
     if (!practice && pos.join() !== sent) {
@@ -355,43 +438,74 @@ export function createGame(root, ctx) {
       room.update({ [`players/${uid}/pos`]: pos });
     }
   }, 120);
-  const hintLoop = setInterval(() => panel?.refresh?.(), 1000);
+  const slowLoop = setInterval(() => panel?.refresh?.(), 1000);
 
   let hudKey = '';
+  let doorsOpen = -1;
   function update(next) {
     state = next;
-    world.setDoors(solvedCount());
+    const solved = solvedCount();
+    if (solved !== doorsOpen) {
+      world.setDoors(solved, doorsOpen === -1);
+      if (doorsOpen >= 0 && solved > doorsOpen) {
+        audio.play('unlock');
+        if (solved < puzzles.length) audio.play('door', theme.kit);
+        world.shake(0.8);
+        toast(t('opened'), 'good');
+      }
+      doorsOpen = solved;
+    }
+    const wrongs = values(state.wrong).length;
+    if (wrongs > wrongSeen) {
+      audio.play('wrong');
+      world.shake(1);
+      toast(t(tutorial ? 'wrongFree' : 'wrong'), 'bad');
+    }
+    wrongSeen = wrongs;
+    if (echo && state.echo && !echoHeard) {
+      echoHeard = true;
+      audio.play('echo');
+      toast(`${t('echoFound')}. ${t('echoSaved')}`);
+      ctx.onAwards(recordMemo(levelId));
+    }
     markers();
-    world.setOthers(practice ? [] : roster.filter((id) => id !== uid && player(id)?.online).map((id) => ({
-      id, name: nameOf(id), color: colorOf(id), pos: player(id).pos,
-    })));
+    world.setOthers(practice ? [] : roster.filter((id) => id !== uid && player(id)?.online).map((id) => ({ id, name: nameOf(id), color: colorOf(id), pos: player(id).pos })));
     for (const [key, p] of Object.entries(state.pings || {})) {
       if (seenPings.has(key)) continue;
       seenPings.add(key);
       world.ping(Number(p.x), Number(p.z), colorOf(p.by));
+      audio.play('ping');
       if (p.by !== uid) toast(t('pinged', { name: nameOf(p.by) }));
     }
     for (const [key, m] of Object.entries(state.chat || {})) {
       if (seenChat.has(key)) continue;
       seenChat.add(key);
-      if (m.by !== uid && m.at >= startedSeen - 5000) toast(`${nameOf(m.by)}: ${chatText(m)}`);
+      if (m.by !== uid && m.at >= startedSeen - 5000) {
+        audio.play('message');
+        toast(`${nameOf(m.by)}: ${chatText(m)}`);
+      }
     }
     if (panel?.lock !== undefined && state.solved?.[panel.lock]) close();
     panel?.refresh?.();
     // positions change constantly; only rebuild the HUD when something it shows changed
-    const key = JSON.stringify([solvedCount(), roster.map((id) => [player(id)?.online, player(id)?.voice, player(id)?.muted, player(id)?.name]), voice?.on, voice?.muted]);
+    const key = JSON.stringify([solved, roster.map((id) => [player(id)?.online, player(id)?.voice, player(id)?.muted, player(id)?.name]), voice?.on, voice?.muted]);
     if (key !== hudKey) { hudKey = key; drawHud(); }
   }
   update(state);
 
   return {
+    world,
+    puzzles,
     update,
+    tune: () => world.tune(getSettings()),
+    setPaused: (on) => { if (!panel) world.setEnabled(!on); },
     redraw: () => { hudKey = ''; update(state); },
     dispose() {
       clearInterval(loop);
-      clearInterval(hintLoop);
+      clearInterval(slowLoop);
       window.removeEventListener('keydown', onKey);
       world.dispose();
+      platform.pause();
     },
   };
 }

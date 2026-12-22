@@ -1,9 +1,23 @@
 {
-  "name": "echo-web",
+  "name": "blindspot-bureau",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.js",
-    "start": "node tests/serve.js"
-  }
+    "test": "node --test tests/puzzles.test.js",
+    "start": "node tools/build.mjs web && node tests/serve.js dist/web",
+    "build": "node tools/build.mjs web",
+    "build:crazygames": "node tools/build.mjs crazygames",
+    "build:crazygames:ads": "node tools/build.mjs crazygames --ads",
+    "e2e": "node tools/build.mjs test && node tests/e2e.mjs",
+    "e2e:online": "node tools/build.mjs test && node tests/online.mjs",
+    "e2e:portal": "node tools/build.mjs test-crazygames && node tools/build.mjs test-crazygames --ads && node tests/portal.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "firebase": "^13.5.1",
+    "playwright-core": "^1.66.1",
+    "subset-font": "^2.10.0",
+    "three": "^0.188.0"
+  },
+  "version": "2.0.0"
 }
