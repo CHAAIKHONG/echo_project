@@ -81,12 +81,13 @@ async function fullLaunch() {
   await page.click('.actions .primary >> nth=1');
   await page.waitForSelector('.toast.bad');
   assert.equal(await page.evaluate(() => window.__game.session.state.meta.status), 'lost', 'a failed ad gives no reward');
-  await page.evaluate(() => { window.__sdk.adResult = 'finish'; });
+  const from = await page.evaluate(() => { window.__sdk.adResult = 'finish'; return window.__game.session.room.now(); });
   await page.click('.actions .primary >> nth=1');
   await page.waitForFunction(() => window.__game.session.state.meta.status === 'playing');
-  const m = await page.evaluate(() => { const { state, room } = window.__game.session; return { bonus: state.meta.bonus, used: room.now() - state.meta.startedAt }; });
+  const m = await page.evaluate(() => { const { state, room } = window.__game.session; return { bonus: state.meta.bonus, startedAt: state.meta.startedAt, now: room.now() }; });
   assert.equal(m.bonus, 300);
-  assert.ok(Math.abs(m.used - before) < 2500, 'the clock carries on from where it stopped');
+  const resumed = m.startedAt + before; // must be the moment the ad ended, however slow this computer is
+  assert.ok(resumed >= from && resumed <= m.now, 'the clock carries on from where it stopped');
   await solveCase(page, 'archive-1');
   await page.click('.report .primary');
   await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-2' && window.__game.session.state.meta.status === 'playing');

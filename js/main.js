@@ -179,7 +179,7 @@ async function enter({ nick, create, code, solo, start }) {
   if (session) await leave(true);
   if (!solo && !create && !/^[A-Z2-9]{5}$/.test(code)) { toast(t('badCode'), 'bad'); return; }
   busy = true;
-  if (!solo && firebaseConfig) toast(t('connecting'));
+  const waiting = !solo && firebaseConfig ? toast(t('connecting')) : null;
   try {
     const net = solo ? localBackend() : await onlineBackend();
     const { uid } = net;
@@ -219,6 +219,7 @@ async function enter({ nick, create, code, solo, start }) {
     backend = null; // try a fresh connection next time
     toast(t('netError'), 'bad');
   } finally {
+    waiting?.remove();
     busy = false;
   }
 }

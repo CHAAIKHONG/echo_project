@@ -26,4 +26,5 @@ export function toast(text, kind = '') {
   box.append(item);
   while (box.children.length > 3) box.firstChild.remove();
   setTimeout(() => item.remove(), kind === 'award' ? 6000 : 4200);
+  return item;
 }
