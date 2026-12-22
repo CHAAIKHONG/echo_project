@@ -3,7 +3,7 @@ import { initPlatform, platform } from './platform.js';
 import { firebaseConfig } from './firebase-config.js';
 import { localBackend, firebaseBackend, newRoomCode } from './net.js';
 import { createVoice } from './voice.js';
-import { LINES, THEMES, allLevels, getLevel, isUnlocked, levelSeconds, dailyId, today } from './levels.js';
+import { LINES, THEMES, allLevels, getLevel, isUnlocked, caseAccess, levelSeconds, dailyId, today } from './levels.js';
 import { createGame, secondsLeft, clock } from './game.js';
 import { createWorld, SPOTS } from './world.js';
 import { centreZ } from './scenery.js';
@@ -14,7 +14,7 @@ import { initLang, getLang, setLang, T, t } from './i18n.js';
 import { h, toast, PLAYER_COLORS } from './dom.js';
 import { audio } from './audio.js';
 import { filterText } from './filter.js';
-import { getSettings, saveSettings, loadProgress, loadStats, recordWin, streak, AWARDS } from './store.js';
+import { getSettings, saveSettings, loadProgress, loadStats, loadUnsealed, saveUnsealed, recordWin, streak, AWARDS } from './store.js';
 import { STEAM_URL, PRIVACY_URL } from './links.js';
 /* global BUILD */
 
@@ -51,10 +51,33 @@ function screen(cls, ...children) {
   app.replaceChildren(h('main', { class: `page ${cls}` }, ...children));
 }
 
-/** The story case to continue with: the first unlocked one without a star. */
+const access = (id) => caseAccess(id, { progress: loadProgress(), unsealed: loadUnsealed(), ads: platform.rewardedAds });
+
+/** The story case to continue with: the first open one without a star, or else the first sealed one. */
 function nextCase() {
   const progress = loadProgress();
-  return allLevels().find((l) => !progress[l.id] && isUnlocked(l.id, progress)) || allLevels()[0];
+  const left = allLevels().filter((l) => !progress[l.id] && isUnlocked(l.id, progress));
+  return left.find((l) => access(l.id) === 'open') || left[0] || allLevels()[0];
+}
+
+/** Shows an ad with the rest of the game covered and silent. Resolves true if it was watched to the end. */
+async function watchAd(type) {
+  const cover = h('div', { class: 'overlay adwait' }, h('p', { class: 'notice' }, t('adLoading')));
+  document.body.append(cover);
+  try {
+    return await platform.ad(type, { onStart: () => audio.setAd(true), onEnd: () => audio.setAd(false) });
+  } finally {
+    cover.remove();
+  }
+}
+
+/** Offers the ad for a sealed case. Resolves true once the case is open. */
+async function unseal(id) {
+  if (!await watchAd('rewarded')) { toast(t('unsealFailed'), 'bad'); return false; }
+  saveUnsealed(id);
+  audio.play('unlock');
+  toast(t('unsealed', { name: T(getLevel(id).name) }), 'good');
+  return true;
 }
 
 // ---- menu ----
@@ -299,7 +322,7 @@ function render() {
 }
 
 async function startMatch(levelId, { ad } = {}) {
-  if (ad) await platform.ad('midgame', { onStart: () => audio.setAd(true), onEnd: () => audio.setAd(false) });
+  if (ad && platform.rewardedAds) await watchAd('midgame');
   if (!session) return;
   const { room, state } = session;
   const level = getLevel(levelId);
@@ -342,13 +365,19 @@ function lobby() {
   const tabs = LINES.map((line) => h('section', { class: 'line', style: `--accent:#${line.theme.accent.toString(16).padStart(6, '0')}` },
     h('h2', null, T(line.name)), h('p', null, T(line.blurb)),
     line.levels.map((level) => {
-      const open = isUnlocked(level.id, progress);
-      return levelRow(level.id, T(level.name), open || !isHost ? starRow(progress[level.id] || 0) : h('span', { class: 'locked' }, t('locked')), open);
+      const state = isHost ? access(level.id) : 'open';
+      return levelRow(level.id, T(level.name), state === 'open' ? starRow(progress[level.id] || 0) : h('span', { class: 'locked' }, t(state)), state !== 'locked');
     })));
   tabs.push(h('section', { class: 'line', style: '--accent:#aeb4e6' }, h('h2', null, t('cold')), h('p', null, t('coldBlurb')),
     levelRow(dailyId(), t('daily'), starRow(stats.daily[today()] || 0)),
     [1, 2, 3].map((n) => levelRow(`cold-${n}`, t(`cold${n}`), null))));
 
+  const sealed = isHost && access(selected.id) === 'sealed';
+  const before = sealed ? selected.line.levels[selected.index - 1] : null;
+  const openSealed = async () => {
+    await unseal(selected.id);
+    if (session === s && s.state.meta.status === 'lobby') { s.view = ''; lobby(); }
+  };
   const best = stats.best[selected.line.id === 'cold' ? 'cold' : selected.id];
   screen('lobby',
     h('header', { class: 'lobbyhead' },
@@ -369,7 +398,11 @@ function lobby() {
         h('dl', null,
           h('dt', null, t('limit')), h('dd', null, clock(levelSeconds(selected))),
           best ? [h('dt', null, t('best')), h('dd', null, clock(best))] : null),
-        isHost ? button(enough ? t('start') : t('needTwo'), () => startMatch(selected.id), 'primary big', { disabled: !enough || !isUnlocked(selected.id, progress) }) : null)));
+        sealed ? [
+          h('p', { class: 'small' }, t('sealedNote', { name: T(before.name) })),
+          button(`▶ ${t('unsealAd')}`, openSealed, 'primary big'),
+          button(t('unsealStars'), () => choose(before.id), 'primary big'),
+        ] : isHost ? button(enough ? t('start') : t('needTwo'), () => startMatch(selected.id), 'primary big', { disabled: !enough || !isUnlocked(selected.id, progress) }) : null)));
   app.querySelector('.cases').scrollTop = scroll;
 }
 
@@ -404,12 +437,14 @@ function results() {
   const next = tutorial ? getLevel('archive-1') : level.line.levels[level.line.levels.findIndex((l) => l.id === level.id) + 1];
   const daily = level.line.id === 'daily';
   const again = (id) => startMatch(id, { ad: true });
+  const sealed = Boolean(won && next && isHost && access(next.id) === 'sealed');
+  const openNext = async () => { if (await unseal(next.id) && session === s && s.state.meta.status === 'won') startMatch(next.id); };
   const share = async () => {
     const text = t('shareText', { date: level.id.slice(6), stars: '★'.repeat(stars) + '☆'.repeat(3 - stars), time: clock(used) });
     try { await navigator.clipboard.writeText(text); toast(t('copied'), 'good'); } catch { toast(text); }
   };
   const moreTime = async () => {
-    const seen = await platform.ad('rewarded', { onStart: () => audio.setAd(true), onEnd: () => audio.setAd(false) });
+    const seen = await watchAd('rewarded');
     if (!session) return;
     if (!seen) { toast(t('adFailed'), 'bad'); return; }
     // carry on where the clock stopped, with five extra minutes
@@ -428,12 +463,16 @@ function results() {
       h('dt', null, t('hintsUsed')), h('dd', null, String(hints))),
     won && stars < 3 && !tutorial ? h('p', { class: 'small' }, t('starRule')) : null,
     h('div', { class: 'actions' }, isHost ? [
-      won && next ? button(t('next'), () => startMatch(next.id, { ad: !tutorial }), 'primary big') : null,
+      sealed ? [
+        h('p', { class: 'small' }, t('sealedNext', { name: T(next.name) })),
+        button(`▶ ${t('unsealAd')}`, openNext, 'primary big'),
+        button(t('unsealStars'), () => startMatch(level.id), 'primary big'),
+      ] : won && next ? button(t('next'), () => startMatch(next.id, { ad: !tutorial }), 'primary big') : null,
       won && daily ? button(t('shareDaily'), share, 'primary big') : null,
       won && level.line.id === 'cold' ? button(t('another'), () => again(`cold-${level.id[5]}-${newRoomCode()}`), 'primary big') : null,
       !won ? button(t('retry'), () => again(level.id), 'primary big') : null,
       !won && s.practice && platform.rewardedAds ? button(`▶ ${t('moreTime')}`, moreTime, 'primary big') : null,
-      won && !tutorial ? button(t('again'), () => again(level.id)) : null,
+      won && !tutorial && !sealed ? button(t('again'), () => again(level.id)) : null,
       button(t('toLobby'), () => s.room.update({ 'meta/status': 'lobby', 'meta/levelId': won && next ? next.id : daily ? nextCase().id : level.id })),
     ] : h('p', { class: 'small' }, t('waitHost')),
     button(s.practice ? t('home') : t('leave'), leave, 'quiet'))));
@@ -467,6 +506,6 @@ async function boot() {
   refreshIfOutdated();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfOutdated(); });
 }
-const debug = { get session() { return session; }, startSolo, SPOTS, centreZ, getLevel, THEMES, GENERATORS, generate, documentView, lockView, allLevels };
+const debug = { access, get session() { return session; }, startSolo, SPOTS, centreZ, getLevel, THEMES, GENERATORS, generate, documentView, lockView, allLevels };
 if (BUILD_ID === 'test') window.__game = debug;
 boot();

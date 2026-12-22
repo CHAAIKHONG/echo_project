@@ -23,6 +23,7 @@ export const LINES = [
     name: L('回声档案', 'The Echo Archive'),
     blurb: L('一座废弃的研究档案馆，仍在重复某个人的声音。', 'An abandoned research archive still repeats someone\'s voice.'),
     theme: THEMES.archive,
+    free: 2, // where ads run, the cases after this many are sealed until an ad or three stars open them
     levels: [
       {
         id: 'archive-1',
@@ -64,6 +65,7 @@ export const LINES = [
     name: L('极光空间站', 'Station Aurora'),
     blurb: L('空间站失联，氧气在减少。靠通讯把它修好。', 'The station has gone dark and the air is thinning. Talk your way out.'),
     theme: THEMES.station,
+    free: 1,
     levels: [
       {
         id: 'station-1',
@@ -105,6 +107,7 @@ export const LINES = [
     name: L('午夜侦探', 'Midnight Detective'),
     blurb: L('搜证、对口供、推理。真相藏在几个人的说法之间。', 'Gather evidence and compare accounts. The truth sits between them.'),
     theme: THEMES.detective,
+    free: 1,
     levels: [
       {
         id: 'detective-1',
@@ -257,4 +260,15 @@ export function buildPuzzles(levelId, seed, players) {
 export function isUnlocked(levelId, progress) {
   const level = getLevel(levelId);
   return level.index === 0 || Boolean(progress[level.line.levels[level.index - 1].id]);
+}
+
+/**
+ * Whether a case can be played: 'locked' until the one before it is closed; then, where rewarded ads run,
+ * 'sealed' until it is opened with an ad or with three stars on the case before; otherwise 'open'.
+ */
+export function caseAccess(levelId, { progress, unsealed, ads }) {
+  if (!isUnlocked(levelId, progress)) return 'locked';
+  const { line, index } = getLevel(levelId);
+  if (!ads || index < (line.free ?? Infinity) || progress[levelId] || unsealed.includes(levelId)) return 'open';
+  return progress[line.levels[index - 1].id] === 3 ? 'open' : 'sealed';
 }

@@ -251,28 +251,65 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
 
+  // Mouse look: the pointer is held by the page while you walk around, and let go for panels, the top view and Esc.
+  let canLook = !attract && !touch && Boolean(renderer.domElement.requestPointerLock);
+  let lookFails = 0;
+  let looked = false;
+  const looking = () => document.pointerLockElement === renderer.domElement;
+  const wantsLook = () => canLook && enabled && mode === '3d' && !looking();
+  /** Browsers refuse without a click, and for about a second after Esc; a click therefore tries once more. */
+  async function look(retry = false) {
+    if (!wantsLook()) return;
+    try {
+      await renderer.domElement.requestPointerLock();
+    } catch {
+      if (retry) setTimeout(look, 1300);
+    }
+  }
+  const unlook = () => { if (looking()) document.exitPointerLock(); };
+  const onLookChange = () => {
+    if (!looking()) return;
+    looked = true;
+    drag = null;
+    if (!enabled || mode !== '3d') unlook(); // a panel opened while the browser was still switching
+  };
+  const turn = (dx, dy, k) => {
+    pose.yaw -= dx * k;
+    pose.pitch = Math.max(-1, Math.min(0.8, pose.pitch - dy * k * 0.8));
+    turned += Math.abs(dx) * k;
+  };
+  document.addEventListener('pointerlockchange', onLookChange);
+
   let drag = null;
   let turned = 0;
   const ray = new THREE.Raycaster();
   const canvas = renderer.domElement;
   canvas.addEventListener('pointerdown', (e) => {
     if (attract) return;
+    if (looking()) {
+      if (e.button === 0 && !tapAt(0, 0)) { const id = api.nearest(); if (id) onTap(id); }
+      return;
+    }
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
     canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'mouse' && wantsLook()) {
+      if (!looked && ++lookFails > 3) canLook = false; // some embedded pages never allow it: dragging still works there
+      look(true);
+    }
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (looking()) {
+      // some browsers report a huge jump right after switching
+      if (enabled && Math.abs(e.movementX) < 400 && Math.abs(e.movementY) < 400) turn(e.movementX, e.movementY, 0.0024 * sensitivity);
+      return;
+    }
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     drag.x = e.clientX;
     drag.y = e.clientY;
     drag.moved += Math.abs(dx) + Math.abs(dy);
-    if (mode === '3d' && enabled) {
-      const k = (e.pointerType === 'touch' ? 0.0062 : 0.005) * sensitivity;
-      pose.yaw -= dx * k;
-      pose.pitch = Math.max(-1, Math.min(0.8, pose.pitch - dy * k * 0.8));
-      turned += Math.abs(dx) * k;
-    }
+    if (mode === '3d' && enabled) turn(dx, dy, (e.pointerType === 'touch' ? 0.0062 : 0.005) * sensitivity);
   });
   canvas.addEventListener('pointerup', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -280,15 +317,19 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     drag = null;
     if (!tapped || !enabled) return;
     const rect = canvas.getBoundingClientRect();
-    const point = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    ray.setFromCamera(point, mode === '3d' ? persp : ortho);
+    tapAt(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  });
+  /** Uses the object at this point of the view, if it is within reach. */
+  function tapAt(x, y) {
+    ray.setFromCamera(new THREE.Vector2(x, y), mode === '3d' ? persp : ortho);
     for (const hit of ray.intersectObjects(items.filter((i) => i.group.visible).map((i) => i.group), true)) {
       let node = hit.object;
       while (node && !node.userData.id) node = node.parent;
       const item = items.find((i) => i.id === node?.userData.id);
-      if (item && distance(item) <= REACH + 0.6) { onTap(item.id); break; }
+      if (item && distance(item) <= REACH + 0.6) { onTap(item.id); return true; }
     }
-  });
+    return false;
+  }
   canvas.addEventListener('pointercancel', () => { drag = null; });
 
   const distance = (item) => Math.hypot(item.group.position.x - pose.x, item.group.position.z - pose.z);
@@ -438,13 +479,16 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     for (const o of [...set.overhead, ...set.beams]) o.visible = mode === '3d';
     set.dust.visible = level > 0 && mode === '3d';
     scene.fog = mode === '3d' ? fog : null;
+    if (mode === '3d') look(); else unlook();
   }
   setMode('3d');
   applyQuality();
   frame = requestAnimationFrame(tick);
 
-  return {
+  const api = {
     setMode,
+    /** 'on' while the mouse turns the view, 'off' when a click would start that, null when it does not apply. */
+    get looking() { return looking() ? 'on' : wantsLook() ? 'off' : null; },
     pose,
     stick,
     /** How far the player has walked and turned; used by the tutorial. */
@@ -459,7 +503,13 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
       level = quality === 'auto' ? (touch ? 1 : 2) : Math.max(0, LEVELS.indexOf(quality));
       applyQuality();
     },
-    setEnabled(v) { enabled = v; if (!v) { keys.clear(); stick.x = stick.y = 0; } },
+    setEnabled(v) {
+      enabled = v;
+      if (v) { look(); return; }
+      keys.clear();
+      stick.x = stick.y = 0;
+      unlook();
+    },
     nearest() {
       let best = null;
       for (const item of items) {
@@ -532,6 +582,9 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     },
     shake(amount = 1) { shake = amount; },
     dispose() {
+      enabled = false;
+      unlook();
+      document.removeEventListener('pointerlockchange', onLookChange);
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('keydown', onKeyDown);
@@ -553,4 +606,5 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
       canvas.remove();
     },
   };
+  return api;
 }

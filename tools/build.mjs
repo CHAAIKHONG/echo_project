@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ADSENSE_CLIENT } from '../js/links.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (data) => createHash('sha256').update(data).digest('hex').slice(0, 10);
@@ -59,6 +60,7 @@ export async function build({ platform = 'web', ads = false, debug = false, entr
   await cp(join(root, 'privacy.html'), join(out, 'privacy.html'));
   await cp(join(root, 'tools/fonts/OFL.txt'), join(out, 'fonts/OFL.txt'));
   if (platform === 'web') await writeFile(join(out, '.nojekyll'), '');
+  if (platform === 'web' && ADSENSE_CLIENT) await writeFile(join(out, 'ads.txt'), `google.com, ${ADSENSE_CLIENT.replace('ca-', '')}, DIRECT, f08c47fec0942fa0\n`);
   return { out, id };
 }
 

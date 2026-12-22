@@ -87,10 +87,12 @@ export function createGame(root, ctx) {
   const timer = h('div', { class: 'timer', role: 'timer' });
   const coach = h('div', { class: 'coach', hidden: true });
   const prompt = h('button', { class: 'prompt', hidden: true, onclick: () => inspect(world.nearest()) });
+  const aim = h('i', { class: 'aim', hidden: true });
+  const lookHint = h('p', { class: 'lookhint', hidden: true }, t('lookHint'));
   const stickKnob = h('i');
   const stickBase = h('div', { class: 'stick', hidden: !touch }, stickKnob);
   const overlay = h('div', { class: 'overlay', hidden: true, onpointerdown: (e) => e.target === overlay && close() });
-  root.replaceChildren(h('div', { class: `game ${touch ? 'touch' : ''}`, style: `--lens:${colorOfSlot(slot)}` }, stage, tint, hud, timer, coach, prompt, stickBase, overlay));
+  root.replaceChildren(h('div', { class: `game ${touch ? 'touch' : ''}`, style: `--lens:${colorOfSlot(slot)}` }, stage, tint, aim, hud, timer, coach, prompt, lookHint, stickBase, overlay));
   const gameEl = root.firstChild;
 
   let world;
@@ -338,7 +340,7 @@ export function createGame(root, ctx) {
         practice ? null : tool(t('chat'), 'T', openChat),
         tool(t('hints'), 'H', openHints),
         practice ? null : tool(t('ping'), 'Q', ping),
-        practice || !platform.voice ? null : h('button', { class: 'tool', onclick: onVoice }, voiceLabel))),
+        practice || !platform.voice ? null : h('button', { class: 'tool', onclick: onVoice }, voiceLabel, touch ? null : h('kbd', null, 'M')))),
     );
   }
 
@@ -363,7 +365,7 @@ export function createGame(root, ctx) {
     if (step.shown === step.n) return;
     step.shown = step.n;
     coach.hidden = false;
-    put(coach, h('p', null, t(`tut${step.n}`)),
+    put(coach, h('p', null, t(step.n === 2 && !touch ? 'tut2keys' : `tut${step.n}`)),
       step.n === 1 ? h('p', { class: 'small' }, t(touch ? 'tut1touch' : 'tut1keys')) : null,
       h('button', { class: 'link', onclick: ctx.onSkip }, t('skip')));
     coach.classList.remove('pop');
@@ -401,7 +403,7 @@ export function createGame(root, ctx) {
       return undefined;
     }
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return undefined;
-    const actions = { KeyE: () => inspect(world.nearest()), KeyV: tutorial ? null : switchView, KeyN: openNotebook, KeyT: practice ? null : openChat, KeyH: openHints, KeyQ: practice ? null : ping, Digit1: () => setLens(0), Digit2: () => setLens(1), Digit3: () => setLens(2) };
+    const actions = { KeyE: () => inspect(world.nearest()), KeyV: tutorial ? null : switchView, KeyN: openNotebook, KeyT: practice ? null : openChat, KeyH: openHints, KeyQ: practice ? null : ping, KeyM: practice || !platform.voice ? null : onVoice, Digit1: () => setLens(0), Digit2: () => setLens(1), Digit3: () => setLens(2) };
     if (actions[e.code]) { e.preventDefault(); actions[e.code](); }
     return undefined;
   };
@@ -420,6 +422,9 @@ export function createGame(root, ctx) {
       if (left < 60 && left > 0 && Math.ceil(left) !== lastBeat) { lastBeat = Math.ceil(left); audio.play('heart'); }
       if (left <= 0 && state.meta.status === 'playing' && actingHost() === uid) room.update({ 'meta/status': 'lost', 'meta/endedAt': room.now() });
     }
+    const { looking } = world;
+    aim.hidden = looking !== 'on';
+    lookHint.hidden = looking !== 'off';
     const id = panel ? null : world.nearest();
     const key = id || '';
     if (key !== promptKey) {

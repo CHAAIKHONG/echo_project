@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allLevels, buildPuzzles, getLevel, isUnlocked, LINES } from '../js/levels.js';
+import { allLevels, buildPuzzles, getLevel, isUnlocked, caseAccess, LINES } from '../js/levels.js';
 import { GENERATORS, generate } from '../js/puzzles.js';
 import { checkPuzzle } from './check.js';
 import { filterText } from '../js/filter.js';
@@ -65,4 +65,17 @@ test('chat filter masks slurs and swearing but leaves clues alone', () => {
   assert.equal(filterText('F U C K'), '*******');
   assert.equal(filterText('你傻逼吗'), '你**吗');
   for (const clean of ['A1 B3 C4', 'the class passed', 'Scunthorpe', 'ECHO = 4', '第三个是红色', 'assassin', 'cocktail']) assert.equal(filterText(clean), clean);
+});
+
+test('later cases open with an ad or three stars, and only where ads run', () => {
+  const at = (id, progress, { unsealed = [], ads = true } = {}) => caseAccess(id, { progress, unsealed, ads });
+  assert.equal(at('archive-2', { 'archive-1': 1 }), 'open', 'the first two cases of the first story are free');
+  assert.equal(at('archive-3', { 'archive-1': 3 }), 'locked', 'the case before has to be closed first');
+  assert.equal(at('archive-3', { 'archive-2': 2 }), 'sealed');
+  assert.equal(at('archive-3', { 'archive-2': 3 }), 'open', 'three stars open it without an ad');
+  assert.equal(at('archive-3', { 'archive-2': 2 }, { unsealed: ['archive-3'] }), 'open');
+  assert.equal(at('archive-3', { 'archive-2': 1, 'archive-3': 1 }), 'open', 'a case closed earlier stays open');
+  assert.equal(at('archive-3', { 'archive-2': 1 }, { ads: false }), 'open', 'without ads there is nothing to seal');
+  assert.equal(at('archive-3', {}, { unsealed: ['archive-3'] }), 'locked');
+  for (const id of ['tutorial', 'archive-1', 'station-1', 'detective-1', 'daily-2026-12-25', 'cold-3-AAAAA']) assert.equal(at(id, {}), 'open', id);
 });

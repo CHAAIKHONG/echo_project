@@ -10,7 +10,7 @@
     "build:crazygames:ads": "node tools/build.mjs crazygames --ads",
     "e2e": "node tools/build.mjs test && node tests/e2e.mjs",
     "e2e:online": "node tools/build.mjs test && node tests/online.mjs",
-    "e2e:portal": "node tools/build.mjs test-crazygames && node tools/build.mjs test-crazygames --ads && node tests/portal.mjs"
+    "e2e:portal": "node tools/build.mjs test && node tools/build.mjs test-crazygames && node tools/build.mjs test-crazygames --ads && node tests/portal.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

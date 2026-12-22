@@ -1,6 +1,8 @@
 // Where the game is running: plain web page, CrazyGames, or the Steam desktop app.
 // The build sets PLATFORM and ADS; everything else in the game only talks to the functions below.
 /* global PLATFORM, ADS */
+import { ADSENSE_CLIENT } from './links.js';
+
 export const NAME = typeof PLATFORM === 'undefined' ? 'web' : PLATFORM;
 const ADS_ON = typeof ADS === 'undefined' ? false : ADS;
 const CRAZY = NAME === 'crazygames';
@@ -22,6 +24,7 @@ const safe = (fn, fallback) => {
 };
 
 export async function initPlatform() {
+  if (GOOGLE_ADS) loadGoogleAds();
   if (!CRAZY || !window.CrazyGames?.SDK) return;
   try {
     await Promise.race([
@@ -38,6 +41,46 @@ export async function initPlatform() {
     sdk = null; // the game stays fully playable without the SDK
     console.warn('CrazyGames SDK unavailable:', error);
   }
+}
+
+// ---- Google H5 Games Ads, for the plain web version ----
+const adTest = NAME === 'web' && !ADSENSE_CLIENT && new URLSearchParams(location.search).get('ads') === 'test';
+const GOOGLE_ADS = NAME === 'web' && (Boolean(ADSENSE_CLIENT) || adTest);
+
+function loadGoogleAds() {
+  window.adsbygoogle = window.adsbygoogle || [];
+  window.adsbygoogle.push({ preloadAdBreaks: 'on', sound: 'on' });
+  const script = document.createElement('script');
+  script.async = true;
+  script.crossOrigin = 'anonymous';
+  if (adTest) script.dataset.adbreakTest = 'on';
+  script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT || 'ca-pub-123456789'}`;
+  document.head.append(script);
+}
+
+function googleRewardedAd({ onStart, onEnd }) {
+  return new Promise((resolve) => {
+    let state = 'waiting';
+    let viewed = false;
+    const finish = () => {
+      clearTimeout(patience);
+      state = 'over';
+      resolve(viewed);
+    };
+    // a blocked script never answers
+    const patience = setTimeout(() => state === 'waiting' && finish(), 8000);
+    window.adsbygoogle.push({
+      type: 'reward',
+      name: 'reward',
+      // the player has already pressed a button that says it plays an ad
+      beforeReward: (show) => { if (state === 'waiting') { state = 'showing'; show(); } },
+      beforeAd: () => onStart?.(),
+      afterAd: () => onEnd?.(),
+      adDismissed: () => {},
+      adViewed: () => { viewed = true; },
+      adBreakDone: () => state !== 'over' && finish(),
+    });
+  });
 }
 
 export const platform = {
@@ -81,9 +124,10 @@ export const platform = {
   get instantMultiplayer() { return Boolean(sdk && safe(() => sdk.game.isInstantMultiplayer)); },
 
   // ---- ads ----
-  get rewardedAds() { return Boolean(sdk && ADS_ON); },
+  get rewardedAds() { return GOOGLE_ADS || Boolean(sdk && ADS_ON); },
   /** Shows a video ad and resolves true only if it finished. Sound is muted only while an ad really plays. */
   ad(type, { onStart, onEnd } = {}) {
+    if (GOOGLE_ADS && type === 'rewarded') return googleRewardedAd({ onStart, onEnd });
     if (!sdk || !ADS_ON) return Promise.resolve(false);
     return new Promise((resolve) => {
       let started = false;

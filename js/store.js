@@ -23,6 +23,9 @@ export function saveSettings(patch) {
 }
 
 export const loadProgress = () => read('echo-progress', {});
+/** Cases opened by watching an ad. */
+export const loadUnsealed = () => Object.keys(read('echo-unsealed', {}));
+export const saveUnsealed = (levelId) => write('echo-unsealed', { ...read('echo-unsealed', {}), [levelId]: 1 });
 export const loadStats = () => {
   const stats = read('echo-stats', STATS);
   // copies, so that the defaults above are never modified

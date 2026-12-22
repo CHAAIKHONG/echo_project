@@ -88,12 +88,14 @@ async function tutorial(page, base) {
   await page.waitForSelector('.coach:not([hidden])');
   const first = await page.textContent('.coach p');
   await page.keyboard.down('w');
+  await page.waitForSelector('.aim:not([hidden])'); // the mouse turns the view without pressing anything
+  const yaw = () => here(page, () => window.__game.session.game.world.pose.yaw);
   await page.mouse.move(700, 300);
-  await page.mouse.down();
+  const before = await yaw();
   await page.mouse.move(500, 300, { steps: 6 });
+  assert.ok(await yaw() > before + 0.3, 'moving the mouse left turns left');
   await page.waitForTimeout(1500);
   await page.keyboard.up('w');
-  await page.mouse.up();
   await page.waitForFunction((x) => document.querySelector('.coach p').textContent !== x, first, { timeout: 5000 });
   await solveCase(page, 'tutorial');
   await page.click('.report .primary'); // straight into the first real case

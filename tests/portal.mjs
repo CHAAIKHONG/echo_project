@@ -1,4 +1,4 @@
-// Runs the CrazyGames builds against a stand-in SDK that records every call. No network needed.
+// Runs the versions with ads against stand-ins for the CrazyGames SDK and Google's ad script. No network needed.
 //   npm run e2e:portal
 import assert from 'node:assert/strict';
 import { serve } from './serve.js';
@@ -43,6 +43,17 @@ async function open(folder, port, { cfg = {}, sdk = true } = {}) {
   await page.waitForSelector('.entry');
   return { page, done: async () => { await context.close(); server.close(); }, calls: (name) => page.evaluate((n) => window.__sdk.log.filter((x) => x[0] === n).length, name) };
 }
+/** Puts a player with this progress in the case list. */
+const visitLobby = async (page, progress, save) => {
+  await page.evaluate(save, JSON.stringify(progress));
+  await page.reload();
+  await page.click('.entry.lead');
+  await page.waitForSelector('.lobby');
+};
+const AFTER_TWO = { tutorial: 1, 'archive-1': 1, 'archive-2': 2, 'station-1': 1, 'detective-1': 1 };
+const third = '.line:first-child .case >> nth=2';
+const watch = '.folder .primary:has-text("▶")';
+
 const start = async (page, id) => {
   await page.evaluate((x) => window.__game.startSolo(x), id);
   await page.waitForFunction((x) => window.__game.session?.state?.meta.levelId === x && window.__game.session.game, id);
@@ -66,6 +77,7 @@ async function basicLaunch() {
   await page.waitForSelector('.report.lost');
   assert.doesNotMatch(await page.textContent('.actions'), /ad for/, 'no reward button while ads are off');
   assert.equal(await calls('ad'), 0, 'Basic Launch shows no ads');
+  assert.deepEqual(await page.evaluate((p) => { window.__sdk.data['echo-progress'] = p; const g = window.__game; return ['archive-3', 'station-2', 'detective-2'].map(g.access); }, JSON.stringify(AFTER_TWO)), ['open', 'open', 'open'], 'nothing is sealed while ads are off');
   await done();
   console.log('ok  Basic Launch build');
 }
@@ -92,8 +104,72 @@ async function fullLaunch() {
   await page.click('.report .primary');
   await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-2' && window.__game.session.state.meta.status === 'playing');
   assert.deepEqual(await page.evaluate(() => window.__sdk.log.filter((x) => x[0] === 'ad').map((x) => x[1])), ['rewarded', 'rewarded', 'midgame']);
+  // closing a case with fewer than three stars leaves the next one sealed: an ad opens it and starts it
+  await page.evaluate(() => { window.__sdk.log.length = 0; const s = window.__game.session; window.__sdk.data['echo-progress'] = '{"archive-1":1}'; return s.room.update({ 'meta/status': 'won', 'meta/endedAt': s.room.now(), hints: { a: { b: 1 } } }); });
+  await page.waitForSelector('.report.won');
+  assert.equal(await page.evaluate(() => window.__game.access('archive-3')), 'sealed');
+  const offers = await page.$$eval('.actions .primary.big', (list) => list.map((b) => getComputedStyle(b)).map((c) => [c.fontSize, c.backgroundColor, c.color, c.height].join()));
+  assert.equal(offers.length, 2, 'there is a way without an ad');
+  assert.equal(offers[0], offers[1], 'and both ways look alike');
+  await page.click('.actions .primary >> nth=0');
+  await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-3' && window.__game.session.state.meta.status === 'playing');
+  assert.deepEqual(await page.evaluate(() => window.__sdk.log.filter((x) => x[0] === 'ad').map((x) => x[1])), ['rewarded'], 'one ad for one case, not two in a row');
+  assert.ok((await page.evaluate(() => window.__sdk.data['echo-unsealed'])).includes('archive-3'), 'it stays open');
   await done();
   console.log('ok  Full Launch build with ads');
+}
+
+/** Stands in for Google's script: `mode` decides how the next ad ends. */
+const fakeGoogle = () => {
+  window.__google = { mode: 'none', shown: 0 };
+  const run = (o) => {
+    if (!o.type) return;
+    const { mode } = window.__google;
+    if (mode === 'none') { setTimeout(() => o.adBreakDone({ breakStatus: 'noAdPreloaded' }), 20); return; }
+    setTimeout(() => o.beforeReward(() => {
+      window.__google.shown++;
+      o.beforeAd();
+      setTimeout(() => { if (mode === 'skip') o.adDismissed(); else o.adViewed(); o.afterAd(); o.adBreakDone({ breakStatus: mode }); }, 60);
+    }), 20);
+  };
+  const waiting = window.adsbygoogle || [];
+  window.adsbygoogle = { push: run };
+  waiting.forEach(run);
+};
+
+async function webAds() {
+  const server = await serve('dist/test', 8224);
+  const context = await browser.newContext({ viewport: { width: 1000, height: 640 }, locale: 'en-US' });
+  let asked = 0;
+  await context.route('https://pagead2.googlesyndication.com/**', (r) => { asked++; return r.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: `(${fakeGoogle})()` }); });
+  const page = await context.newPage();
+  watchErrors(page, errors);
+  const save = (p) => localStorage.setItem('echo-progress', p);
+  await page.goto('http://localhost:8224/');
+  await visitLobby(page, AFTER_TWO, save);
+  assert.equal(asked, 0, 'without an AdSense code the page never contacts Google');
+  await page.click(third);
+  assert.equal(await page.locator(watch).count(), 0, 'and nothing is sealed');
+
+  await page.goto('http://localhost:8224/?ads=test');
+  await visitLobby(page, AFTER_TWO, save);
+  await page.click(third);
+  for (const mode of ['none', 'skip']) {
+    await page.evaluate((m) => { window.__google.mode = m; }, mode);
+    await page.click(watch);
+    await page.waitForSelector('.toast.bad');
+    assert.equal(await page.evaluate(() => window.__game.access('archive-3')), 'sealed', `${mode}: no reward`);
+    await page.waitForSelector('.toast.bad', { state: 'detached' });
+  }
+  await page.evaluate(() => { window.__google.mode = 'viewed'; });
+  await page.click(watch);
+  await page.waitForSelector(watch, { state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__game.access('archive-3')), 'open');
+  await page.click('.folder .primary');
+  await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-3' && window.__game.session.game);
+  await context.close();
+  server.close();
+  console.log('ok  web version with Google ads');
 }
 
 async function withoutSdk() {
@@ -105,7 +181,7 @@ async function withoutSdk() {
 }
 
 try {
-  await Promise.all([basicLaunch(), fullLaunch(), withoutSdk()]);
+  await Promise.all([basicLaunch(), fullLaunch(), withoutSdk(), webAds()]);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

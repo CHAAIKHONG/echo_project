@@ -35,6 +35,10 @@ npm run build:crazygames
 
 `js/firebase-config.js` 放 Firebase 网页设置，`database.rules.json` 放到 Realtime Database 的 Rules，并启用 Anonymous 登录。设成 `null` 就只剩单人和本机测试。
 
+## 广告（可选）
+
+`js/links.js` 的 `ADSENSE_CLIENT` 是空的时候，网页版没有广告，所有案子玩过上一个就能打开。填上通过 Google H5 Games Ads 审核的编号后，每条故事线 `free` 之后的案子会封存，看一支广告或上一案拿三星就能打开。在网址后面加 `?ads=test` 可以用 Google 的示范广告试玩。
+
 ## 已知限制
 
 - 免费的 Firebase 方案同时最多 100 人连线。
