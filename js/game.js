@@ -384,7 +384,7 @@ export function createGame(root, ctx) {
       step.n === 1 ? h('p', { class: 'small' }, t(touch ? 'tut1touch' : 'tut1keys')) : null,
       step.n === 3 ? h('p', { class: 'small' }, t('tut3team', { n: step.read.size, total })) : null,
       step.n === 4 ? h('p', { class: 'small' }, t(touch ? 'tut4touch' : 'tut4keys')) : null,
-      h('button', { class: 'link', onclick: ctx.onSkip }, t('skip')));
+      h('button', { class: 'link', onclick: ctx.onSkip }, t('skip'), touch ? null : h('kbd', null, 'K')));
     if (!moved) return;
     coach.classList.remove('pop');
     requestAnimationFrame(() => coach.classList.add('pop'));
@@ -421,7 +421,7 @@ export function createGame(root, ctx) {
       return undefined;
     }
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return undefined;
-    const actions = { KeyE: () => inspect(world.nearest()), KeyV: tutorial ? null : switchView, KeyN: openNotebook, KeyT: practice ? null : openChat, KeyH: openHints, KeyQ: practice ? null : ping, KeyM: practice || !platform.voice ? null : onVoice, Digit1: () => setLens(0), Digit2: () => setLens(1), Digit3: () => setLens(2) };
+    const actions = { KeyE: () => inspect(world.nearest()), KeyV: tutorial ? null : switchView, KeyN: openNotebook, KeyT: practice ? null : openChat, KeyH: openHints, KeyK: tutorial ? ctx.onSkip : null, KeyQ: practice ? null : ping, KeyM: practice || !platform.voice ? null : onVoice, Digit1: () => setLens(0), Digit2: () => setLens(1), Digit3: () => setLens(2) };
     if (actions[e.code]) { e.preventDefault(); actions[e.code](); }
     return undefined;
   };

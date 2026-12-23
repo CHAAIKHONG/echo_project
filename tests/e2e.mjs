@@ -146,6 +146,18 @@ async function tutorial(page, base) {
   await helpSteps(page);
 }
 
+/** Someone who knows the game can skip the training, with the mouse still held by the game. */
+async function skipTraining(page, base) {
+  await page.goto(base);
+  await page.click('.entry >> nth=1');
+  await page.waitForSelector('.coach:not([hidden])');
+  await page.keyboard.press('k');
+  await page.waitForSelector('.paper input'); // the friends screen, as chosen
+  await page.click('.backlink');
+  await page.click('.entry.lead');
+  await page.waitForSelector('.prints');
+}
+
 async function playLevel(page, id) {
   await here(page, (x) => window.__game.startSolo(x), id);
   await page.waitForFunction((x) => window.__game.session?.state?.meta.levelId === x && window.__game.session.game, id, { timeout: 8000 });
@@ -187,7 +199,7 @@ async function main() {
       await page.context().close();
     };
     const jobs = Array.from({ length: Math.min(WORKERS, levels.length) }, work);
-    if (withTutorial) jobs.push(newPage(false).then((p) => tutorial(p, base)).then(() => console.log('ok  training, themes, first case and hints')));
+    if (withTutorial) jobs.push(newPage(false).then((p) => skipTraining(p, base)).then(() => console.log('ok  training skipped')), newPage(false).then((p) => tutorial(p, base)).then(() => console.log('ok  training, themes, first case and hints')));
     await Promise.all(jobs);
     assert.deepEqual(errors, []);
     console.log(`all ${levels.length} cases can be finished`);
