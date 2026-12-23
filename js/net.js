@@ -21,11 +21,11 @@ export function localBackend() {
   let uid = sessionStorage.getItem('echo-uid');
   if (!uid) sessionStorage.setItem('echo-uid', (uid = 'p' + randomId()));
   const channel = new BroadcastChannel('echo-rooms');
-  // rooms left behind by closed tabs
+  // solo games left behind by closed tabs; rooms shared with friends are saves and stay
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith('echo-room-')) continue;
-    const created = JSON.parse(localStorage.getItem(key))?.meta?.createdAt || 0;
-    if (Date.now() - created > 864e5) localStorage.removeItem(key);
+    const room = JSON.parse(localStorage.getItem(key));
+    if (!room?.save && Date.now() - (room?.meta?.createdAt || 0) > 864e5) localStorage.removeItem(key);
   }
 
   return {

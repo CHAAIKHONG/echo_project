@@ -1,4 +1,5 @@
-// Two separate browsers play one case together through the real Firebase project, then clean up the room.
+// Two separate browsers play one case together through the real Firebase project, leave, come back to the
+// saved room, and finally delete it.
 //   npm run e2e:online
 import assert from 'node:assert/strict';
 import { serve } from './serve.js';
@@ -12,7 +13,12 @@ const errors = [];
 const base = `http://localhost:${port}/`;
 const open = async (name, url, viewport = { width: 1280, height: 720 }) => {
   const context = await browser.newContext({ viewport, locale: 'zh-CN' });
-  await context.addInitScript((n) => { localStorage.setItem('echo-name', n); localStorage.setItem('echo-settings', JSON.stringify({ quality: 'low', music: 0, sfx: 0 })); }, name);
+  await context.addInitScript((n) => {
+    localStorage.setItem('echo-name', n);
+    localStorage.setItem('echo-settings', JSON.stringify({ quality: 'low', music: 0, sfx: 0 }));
+    // both know the game well: a new room must start from the beginning all the same
+    if (!localStorage.getItem('echo-progress')) localStorage.setItem('echo-progress', JSON.stringify({ tutorial: 1, 'archive-1': 3, 'archive-2': 3, 'archive-3': 3, 'station-1': 2 }));
+  }, name);
   const page = await context.newPage();
   watchErrors(page, errors);
   await page.goto(url);
@@ -42,7 +48,12 @@ try {
   await guest.click('.paper .primary');
   await guest.waitForSelector('.roomcode strong', { timeout: 20000 });
   await host.waitForFunction(() => document.querySelectorAll('.teamcard .team li').length === 2, null, { timeout: 10000 });
-  if (shots) await host.screenshot({ path: `${shots}/online-lobby.png` });
+  if (shots) await host.screenshot({ path: `${shots}/online-themes.png` });
+  await host.click('.print[data-theme=archive]');
+  await host.waitForSelector('.cases > .case');
+  assert.equal(await host.locator('.cases > .case:not(:disabled)').count(), 1, 'a new room starts with the first case, whatever the host has done before');
+  await guest.waitForSelector('.cases > .case'); // follows the host
+  if (shots) await guest.screenshot({ path: `${shots}/online-guest.png` });
   await host.click('.folder .primary');
   for (const p of [host, guest]) await p.waitForSelector('.timer:not([hidden])', { timeout: 15000 });
 
@@ -58,6 +69,7 @@ try {
   const total = await session(host, () => window.__game.session.game.puzzles.length);
   for (let i = 0; i < total; i++) {
     const docs = await session(host, (n) => window.__game.session.game.puzzles[n].fragments.length, i);
+    assert.equal(docs, 2, 'two players, two clues');
     for (let j = 0; j < docs; j++) {
       let readers = 0;
       for (const p of [host, guest]) {
@@ -86,18 +98,44 @@ try {
   }
   for (const p of [host, guest]) await p.waitForSelector('.report.won', { timeout: 10000 });
 
-  // the last one out removes the room
+  // the room is a save: both leave, and both can carry on later
   await guest.click('.report .quiet');
   await guest.waitForSelector('.entry');
   await host.waitForTimeout(800);
   await host.click('.report .quiet');
   await host.waitForSelector('.entry');
+  for (const p of [guest, host]) {
+    await p.click('.entry >> nth=1');
+    await p.waitForSelector('.saves li');
+    assert.equal(await p.textContent('.saves li strong'), code);
+    assert.match(await p.textContent('.saves li'), /1\/24/);
+    if (shots && p === host) await p.screenshot({ path: `${shots}/online-saves.png` });
+    await p.click('.saves li .primary');
+    await p.waitForSelector('.roomcode strong', { timeout: 20000 });
+    assert.equal(await p.textContent('.roomcode strong'), code);
+  }
+  await host.waitForFunction(() => document.querySelectorAll('.teamcard .team li').length === 2, null, { timeout: 10000 });
+  assert.equal(await session(host, () => window.__game.session.state.meta.levelId), 'archive-2', 'the save continues with the next case');
+  await host.waitForFunction(() => document.querySelectorAll('.cases > .case:not(:disabled)').length === 2, null, { timeout: 10000 });
+
+  // deleting: the one who stays keeps the room, the last one takes it with them
+  for (const [p, others] of [[guest, 1], [host, 0]]) {
+    await p.click('.backlink');
+    if (p === host) { await p.waitForSelector('.prints'); await p.click('.backlink'); }
+    await p.waitForSelector('.entry');
+    await p.click('.entry >> nth=1');
+    await p.click('.saves li .quiet');
+    await p.click('.saves li .sure');
+    await p.waitForSelector('.saves', { state: 'detached' });
+    if (others) await host.waitForFunction(() => Object.values(window.__game.session.state.players).filter((x) => x.name).length === 1, null, { timeout: 10000 });
+  }
+  await host.waitForTimeout(1500);
   await guest.goto(`${base}?room=${code}`);
   await guest.click('.paper .primary');
   await guest.waitForSelector('.toast.bad', { timeout: 20000 });
   assert.match(await guest.textContent('.toast.bad'), new RegExp(code));
   assert.deepEqual(errors, []);
-  console.log('ok  two browsers finished a case together, room removed afterwards');
+  console.log('ok  two browsers finished a case together, came back to the saved room, then deleted it');
 } finally {
   await browser.close();
   server.close();

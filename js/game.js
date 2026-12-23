@@ -12,7 +12,9 @@ import { filterText } from './filter.js';
 import { getSettings, recordMemo } from './store.js';
 
 const SOLO_LENSES = 3;
-const LOOKS = ['desk', 'screen', 'case'];
+const LOOKS = { mine: ['desk', 'crate', 'crate'], other: ['desk', 'screen', 'case'] };
+const STEPS = ['hintStep1', 'hintStep2', 'hintStep3', 'hintStep4'];
+const NUDGE_AFTER = 150; // seconds on one lock without asking for help
 const ECHO_SPOTS = [[-2.6, 3.4], [2.6, 3.5], [0, -2.6], [-2.4, -3.6], [3, 0.2]];
 const values = (o) => Object.values(o || {});
 
@@ -37,6 +39,7 @@ export function createGame(root, ctx) {
   const settings = getSettings();
   const touch = platform.touch;
   const roster = Array.from(state.meta.roster);
+  // one clue per player at every lock: two players find two, six find six; alone you carry three lenses
   const slots = practice ? SOLO_LENSES : Math.max(2, roster.length);
   const puzzles = buildPuzzles(levelId, seed, slots);
   let slot = Math.max(0, roster.indexOf(uid));
@@ -72,7 +75,7 @@ export function createGame(root, ctx) {
 
   const objects = puzzles.flatMap((p, i) => [
     { id: `lock-${i}`, kind: 'lock', room: i, puzzle: i },
-    ...p.fragments.map((_, j) => ({ id: `doc-${i}-${j}`, kind: 'doc', room: i, puzzle: i, frag: j, spot: j, label: String(j + 1), look: LOOKS[(i + j) % 3] })),
+    ...p.fragments.map((_, j) => ({ id: `doc-${i}-${j}`, kind: 'doc', room: i, puzzle: i, frag: j, spot: j, label: String(j + 1), look: (LOOKS[theme.kit] || LOOKS.other)[(i + j) % 3] })),
   ]);
   // one hidden echo per story case, visible through a single lens
   const rng = makeRng(`echo:${levelId}:${seed}`);
@@ -160,6 +163,7 @@ export function createGame(root, ctx) {
     if (owner === slot) {
       audio.play('paper');
       step.read.add(o.id);
+      if (!state.read?.[o.puzzle]?.[o.frag]) room.update({ [`read/${o.puzzle}/${o.frag}`]: true });
       return open(T(fragment.title), h('div', { class: 'reveal', style: `--lens:${colorOfSlot(slot)}` }, documentView(fragment)));
     }
     audio.play('paper');
@@ -204,7 +208,11 @@ export function createGame(root, ctx) {
     }
     const notes = h('ul', { class: 'list' });
     const aside = values(state.notes).length ? h('aside', { class: 'locknotes' }, h('h3', null, t('notebook')), notes) : null;
-    open(T(puzzle.title), h('div', { class: 'lock' }, h('p', null, T(puzzle.lock)), device.el, go), {
+    const unread = puzzle.fragments.filter((_, j) => !state.read?.[i]?.[j]).length;
+    open(T(puzzle.title), h('div', { class: 'lock' },
+      h('div', null, h('p', null, T(puzzle.lock)), h('p', { class: 'small' }, t(`how_${puzzle.input.kind}`)),
+        tutorial ? h('p', { class: 'hint' }, T(puzzle.hints[0])) : unread ? h('p', { class: 'small warn' }, t('unread', { n: unread })) : null),
+      device.el, go), {
       wide: true,
       aside,
       refresh: () => aside && notes.replaceChildren(...noteList(false)),
@@ -257,30 +265,33 @@ export function createGame(root, ctx) {
     if (!touch) input.focus();
   }
 
+  /** Help in four steps: how to start, the first step worked out, all but the last step, the answer. */
   function openHints() {
     const i = Math.min(solvedCount(), puzzles.length - 1);
+    const puzzle = puzzles[i];
     const box = h('div', { class: 'hintbox' });
     let drawn = '';
     open(t('hints'), box, {
       refresh: () => {
-        const since = state.solved?.[i - 1]?.at || state.meta.startedAt;
-        const elapsed = (room.now() - since) / 1000;
+        const shown = state.hints?.[i] || {};
         const wrongs = values(state.wrong).filter((w) => w.puzzle === i).length;
-        const rows = [];
-        for (let k = 0; k < 3; k++) {
-          if (state.hints?.[i]?.[k]) { rows.push(['shown', k]); continue; }
-          const delay = tutorial ? 0 : HINT_DELAY_SECONDS * (k + 1);
-          rows.push(elapsed >= delay || wrongs > k ? ['ready', k] : ['wait', k, Math.ceil(delay - elapsed)]);
-          break;
-        }
-        const key = JSON.stringify(rows);
+        let k = 0;
+        while (k < 4 && shown[k]) k++;
+        const wait = !k || tutorial || wrongs >= k ? 0 : Math.max(0, Math.ceil(HINT_DELAY_SECONDS - (room.now() - shown[k - 1]) / 1000));
+        const clues = puzzle.fragments.map((_, j) => ({ owner: ownerSlot(i, j), read: Boolean(state.read?.[i]?.[j]) }));
+        const key = JSON.stringify([k, wait, clues]);
         if (key === drawn) return;
         drawn = key;
-        box.replaceChildren(h('h3', null, T(puzzles[i].title)), ...rows.map(([kind, k, sec]) => {
-          if (kind === 'shown') return h('p', { class: 'hint' }, T(puzzles[i].hints[k]));
-          if (kind === 'wait') return h('p', { class: 'small' }, t('hintWait', { s: sec }));
-          return h('button', { class: 'primary', onclick: () => { audio.play('hint'); room.update({ [`hints/${i}/${k}`]: true }); } }, t('askHint', { n: k + 1 }));
-        }), h('p', { class: 'small' }, t('hintCost')));
+        const left = clues.filter((c) => !c.read).length;
+        put(box, h('h3', null, T(puzzle.title)), h('p', null, T(puzzle.lock)),
+          h('ul', { class: 'clues' }, clues.map((c, j) => h('li', { class: c.read ? 'read' : '' },
+            h('span', { class: 'lensdot', style: `background:${colorOfSlot(c.owner)}` }), h('b', null, t('clueN', { n: j + 1 })),
+            h('span', null, practice ? t('lens', { n: c.owner + 1 }) : nameOf(roster[c.owner])), h('em', null, t(c.read ? 'clueRead' : 'clueUnread'))))),
+          left ? h('p', { class: 'small' }, t(practice ? 'cluesLeftSolo' : 'cluesLeft', { n: left })) : null,
+          k ? h('ol', { class: 'steps' }, STEPS.slice(0, k).map((name, n) => h('li', { class: n === 3 ? 'hint final' : 'hint' }, h('b', null, t(name)), h('p', null, T(n === 3 ? puzzle.solution : puzzle.hints[n]))))) : null,
+          k === 4 ? null : h('button', { class: 'primary', disabled: wait > 0, onclick: () => { audio.play('hint'); room.update({ [`hints/${i}/${k}`]: room.now() }); } },
+            wait ? t('hintWait', { s: wait, step: t(STEPS[k]) }) : t('askHint', { step: t(STEPS[k]) })),
+          tutorial || k === 4 ? null : h('p', { class: 'small' }, t(k === 3 ? 'answerCost' : 'hintCost')));
       },
     });
   }
@@ -354,20 +365,27 @@ export function createGame(root, ctx) {
     }
   }
 
-  // ---- tutorial ----
+  // ---- training ----
   const step = { n: tutorial ? 1 : 0, read: new Set(), lens: false, blocked: false };
   function coachStep() {
     if (!step.n) return;
     const { travelled, turned } = world.activity;
+    const total = puzzles[0].fragments.length;
     if (step.n === 1 && travelled > 1.2 && (turned > 0.25 || travelled > 4)) step.n = 2;
     if (step.n === 2 && (step.read.size || step.blocked)) step.n = 3;
-    if (step.n === 3 && step.read.size >= puzzles[0].fragments.length) step.n = 4;
-    if (step.shown === step.n) return;
-    step.shown = step.n;
+    if (step.n === 3 && step.read.size >= total) step.n = 4;
+    const key = `${step.n}:${step.read.size}`;
+    if (step.shown === key) return;
+    const moved = !step.shown?.startsWith(`${step.n}:`);
+    step.shown = key;
     coach.hidden = false;
-    put(coach, h('p', null, t(step.n === 2 && !touch ? 'tut2keys' : `tut${step.n}`)),
+    put(coach, h('span', { class: 'small' }, t('trainStep', { n: step.n })),
+      h('p', null, t(step.n === 2 && !touch ? 'tut2keys' : `tut${step.n}`)),
       step.n === 1 ? h('p', { class: 'small' }, t(touch ? 'tut1touch' : 'tut1keys')) : null,
+      step.n === 3 ? h('p', { class: 'small' }, t('tut3team', { n: step.read.size, total })) : null,
+      step.n === 4 ? h('p', { class: 'small' }, t(touch ? 'tut4touch' : 'tut4keys')) : null,
       h('button', { class: 'link', onclick: ctx.onSkip }, t('skip')));
+    if (!moved) return;
     coach.classList.remove('pop');
     requestAnimationFrame(() => coach.classList.add('pop'));
   }
@@ -443,7 +461,15 @@ export function createGame(root, ctx) {
       room.update({ [`players/${uid}/pos`]: pos });
     }
   }, 120);
-  const slowLoop = setInterval(() => panel?.refresh?.(), 1000);
+  const nudged = new Set();
+  const slowLoop = setInterval(() => {
+    panel?.refresh?.();
+    const i = solvedCount();
+    if (tutorial || panel || nudged.has(i) || state.hints?.[i] || i >= puzzles.length) return;
+    if (room.now() - (state.solved?.[i - 1]?.at || state.meta.startedAt) < NUDGE_AFTER * 1000) return;
+    nudged.add(i);
+    toast(t(touch ? 'nudgeTouch' : 'nudge'));
+  }, 1000);
 
   let hudKey = '';
   let doorsOpen = -1;

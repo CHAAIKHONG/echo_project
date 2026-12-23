@@ -43,15 +43,17 @@ async function open(folder, port, { cfg = {}, sdk = true } = {}) {
   await page.waitForSelector('.entry');
   return { page, done: async () => { await context.close(); server.close(); }, calls: (name) => page.evaluate((n) => window.__sdk.log.filter((x) => x[0] === n).length, name) };
 }
-/** Puts a player with this progress in the case list. */
+/** Puts a player with this progress in the case list of the first theme. */
 const visitLobby = async (page, progress, save) => {
   await page.evaluate(save, JSON.stringify(progress));
   await page.reload();
   await page.click('.entry.lead');
-  await page.waitForSelector('.lobby');
+  await page.click('.print >> nth=0');
+  await page.waitForSelector('.cases');
 };
-const AFTER_TWO = { tutorial: 1, 'archive-1': 1, 'archive-2': 2, 'station-1': 1, 'detective-1': 1 };
-const third = '.line:first-child .case >> nth=2';
+// the first cases of each theme are free; the one after them is next in line here
+const AFTER_FREE = { tutorial: 1, 'archive-1': 1, 'archive-2': 2, 'archive-3': 2, 'station-1': 1, 'station-2': 1, 'detective-1': 1, 'detective-2': 1 };
+const fourth = '.cases > .case >> nth=3';
 const watch = '.folder .primary:has-text("▶")';
 
 const start = async (page, id) => {
@@ -62,7 +64,7 @@ const lose = (page) => page.evaluate(() => { const s = window.__game.session; re
 
 async function basicLaunch() {
   const { page, calls, done } = await open('dist/test-crazygames', 8221);
-  assert.equal(await page.textContent('.entry.lead b'), 'Start the entrance test', 'unknown locales fall back to English');
+  assert.equal(await page.textContent('.entry.lead b'), 'Play solo', 'unknown locales fall back to English');
   assert.equal(await calls('loadingStop'), 1);
   await start(page, 'archive-1');
   assert.equal(await calls('gameplayStart'), 1);
@@ -77,14 +79,14 @@ async function basicLaunch() {
   await page.waitForSelector('.report.lost');
   assert.doesNotMatch(await page.textContent('.actions'), /ad for/, 'no reward button while ads are off');
   assert.equal(await calls('ad'), 0, 'Basic Launch shows no ads');
-  assert.deepEqual(await page.evaluate((p) => { window.__sdk.data['echo-progress'] = p; const g = window.__game; return ['archive-3', 'station-2', 'detective-2'].map(g.access); }, JSON.stringify(AFTER_TWO)), ['open', 'open', 'open'], 'nothing is sealed while ads are off');
+  assert.deepEqual(await page.evaluate((p) => { window.__sdk.data['echo-progress'] = p; const g = window.__game; return ['archive-4', 'station-3', 'detective-3'].map((id) => g.access(id)); }, JSON.stringify(AFTER_FREE)), ['open', 'open', 'open'], 'nothing is sealed while ads are off');
   await done();
   console.log('ok  Basic Launch build');
 }
 
 async function fullLaunch() {
   const { page, calls, done } = await open('dist/test-crazygames-ads', 8222, { cfg: { locale: 'zh-CN' } });
-  assert.equal(await page.textContent('.entry.lead b'), '开始入职测试');
+  assert.equal(await page.textContent('.entry.lead b'), '单人调查');
   await start(page, 'archive-1');
   assert.equal(await calls('ad'), 0, 'no ad before the first case');
   await lose(page);
@@ -104,17 +106,17 @@ async function fullLaunch() {
   await page.click('.report .primary');
   await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-2' && window.__game.session.state.meta.status === 'playing');
   assert.deepEqual(await page.evaluate(() => window.__sdk.log.filter((x) => x[0] === 'ad').map((x) => x[1])), ['rewarded', 'rewarded', 'midgame']);
-  // closing a case with fewer than three stars leaves the next one sealed: an ad opens it and starts it
-  await page.evaluate(() => { window.__sdk.log.length = 0; const s = window.__game.session; window.__sdk.data['echo-progress'] = '{"archive-1":1}'; return s.room.update({ 'meta/status': 'won', 'meta/endedAt': s.room.now(), hints: { a: { b: 1 } } }); });
+  // closing the last free case with fewer than three stars leaves the next one sealed: an ad opens it and starts it
+  await page.evaluate(() => { window.__sdk.log.length = 0; const s = window.__game.session; window.__sdk.data['echo-progress'] = '{"archive-1":1,"archive-2":1}'; return s.room.update({ 'meta/levelId': 'archive-3', 'meta/status': 'won', 'meta/endedAt': s.room.now(), hints: { a: { b: 1 } } }); });
   await page.waitForSelector('.report.won');
-  assert.equal(await page.evaluate(() => window.__game.access('archive-3')), 'sealed');
+  assert.equal(await page.evaluate(() => window.__game.access('archive-4')), 'sealed');
   const offers = await page.$$eval('.actions .primary.big', (list) => list.map((b) => getComputedStyle(b)).map((c) => [c.fontSize, c.backgroundColor, c.color, c.height].join()));
   assert.equal(offers.length, 2, 'there is a way without an ad');
   assert.equal(offers[0], offers[1], 'and both ways look alike');
   await page.click('.actions .primary >> nth=0');
-  await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-3' && window.__game.session.state.meta.status === 'playing');
+  await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-4' && window.__game.session.state.meta.status === 'playing');
   assert.deepEqual(await page.evaluate(() => window.__sdk.log.filter((x) => x[0] === 'ad').map((x) => x[1])), ['rewarded'], 'one ad for one case, not two in a row');
-  assert.ok((await page.evaluate(() => window.__sdk.data['echo-unsealed'])).includes('archive-3'), 'it stays open');
+  assert.ok((await page.evaluate(() => window.__sdk.data['echo-unsealed'])).includes('archive-4'), 'it stays open');
   await done();
   console.log('ok  Full Launch build with ads');
 }
@@ -146,27 +148,27 @@ async function webAds() {
   watchErrors(page, errors);
   const save = (p) => localStorage.setItem('echo-progress', p);
   await page.goto('http://localhost:8224/');
-  await visitLobby(page, AFTER_TWO, save);
+  await visitLobby(page, AFTER_FREE, save);
   assert.equal(asked, 0, 'without an AdSense code the page never contacts Google');
-  await page.click(third);
+  await page.click(fourth);
   assert.equal(await page.locator(watch).count(), 0, 'and nothing is sealed');
 
   await page.goto('http://localhost:8224/?ads=test');
-  await visitLobby(page, AFTER_TWO, save);
-  await page.click(third);
+  await visitLobby(page, AFTER_FREE, save);
+  await page.click(fourth);
   for (const mode of ['none', 'skip']) {
     await page.evaluate((m) => { window.__google.mode = m; }, mode);
     await page.click(watch);
     await page.waitForSelector('.toast.bad');
-    assert.equal(await page.evaluate(() => window.__game.access('archive-3')), 'sealed', `${mode}: no reward`);
+    assert.equal(await page.evaluate(() => window.__game.access('archive-4')), 'sealed', `${mode}: no reward`);
     await page.waitForSelector('.toast.bad', { state: 'detached' });
   }
   await page.evaluate(() => { window.__google.mode = 'viewed'; });
   await page.click(watch);
   await page.waitForSelector(watch, { state: 'detached' });
-  assert.equal(await page.evaluate(() => window.__game.access('archive-3')), 'open');
+  assert.equal(await page.evaluate(() => window.__game.access('archive-4')), 'open');
   await page.click('.folder .primary');
-  await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-3' && window.__game.session.game);
+  await page.waitForFunction(() => window.__game.session.state.meta.levelId === 'archive-4' && window.__game.session.game);
   await context.close();
   server.close();
   console.log('ok  web version with Google ads');

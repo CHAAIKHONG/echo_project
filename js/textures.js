@@ -188,6 +188,78 @@ export function panels(color) {
   }, 'panels');
 }
 
+/** Hewn rock: big facets that catch the light differently, with bands of sediment and a few glints of ore. */
+export function rockWall(color, glint) {
+  return paint(512, 512, (ctx, w, h, rng) => {
+    const n = 7;
+    const cell = w / n;
+    // a jittered grid that repeats at the edges, two facets per cell
+    const jitter = Array.from({ length: n * n }, () => [(rng.next() - 0.5) * cell * 0.72, (rng.next() - 0.5) * cell * 0.72, rng.next()]);
+    const at = (c, r) => jitter[((r + n) % n) * n + ((c + n) % n)];
+    const point = (c, r) => [c * cell + at(c, r)[0], r * cell + at(c, r)[1]];
+    const bands = Array.from({ length: n }, () => 0.86 + rng.next() * 0.3);
+    const facet = (corners) => {
+      const [p, q, o] = corners.map(([c, r]) => [...point(c, r), at(c, r)[2]]);
+      // the tilt of the facet decides how much light it gets, as if lit from the upper left
+      const slope = (q[2] - p[2]) * 0.5 + (o[2] - p[2]) * 0.6;
+      const row = ((corners[0][1] % n) + n) % n;
+      ctx.fillStyle = css(shade(color, bands[row] * (1 + slope * 0.42)));
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+      ctx.lineTo(o[0], o[1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+    for (let r = -1; r <= n; r++) {
+      for (let c = -1; c <= n; c++) {
+        facet([[c, r], [c + 1, r], [c, r + 1]]);
+        facet([[c + 1, r + 1], [c + 1, r], [c, r + 1]]);
+      }
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,.38)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 6; i++) {
+      let x = rng.int(w);
+      let y = rng.int(h);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 5; k++) { x += rng.int(60) - 30; y += 14 + rng.int(26); ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+    ctx.fillStyle = css(glint);
+    for (let i = 0; i < 22; i++) {
+      ctx.globalAlpha = 0.4 + rng.next() * 0.6;
+      ctx.fillRect(rng.int(w), rng.int(h), 2 + rng.int(4), 2 + rng.int(3));
+    }
+    ctx.globalAlpha = 1;
+    speckle(ctx, w, h, 22);
+  }, 'rock');
+}
+
+export function dirt(color) {
+  return paint(512, 512, (ctx, w, h, rng) => {
+    ctx.fillStyle = css(color);
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 420; i++) {
+      const r = 2 + rng.next() ** 3 * 15;
+      const x = rng.int(w);
+      const y = rng.int(h);
+      ctx.fillStyle = 'rgba(0,0,0,.35)';
+      ctx.beginPath();
+      ctx.ellipse(x + 2, y + 2, r, r * 0.75, rng.next() * 3, 0, 7);
+      ctx.fill();
+      ctx.fillStyle = css(shade(color, 0.8 + rng.next() * 0.75));
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * 0.72, rng.next() * 3, 0, 7);
+      ctx.fill();
+    }
+    speckle(ctx, w, h, 34);
+  }, 'dirt');
+}
+
 export function rug(a, b, c) {
   return paint(512, 512, (ctx, w, h) => {
     ctx.fillStyle = css(a);

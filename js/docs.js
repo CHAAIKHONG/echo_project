@@ -3,8 +3,8 @@ import { h, s } from './dom.js';
 import { T, t } from './i18n.js';
 import { COLORS, FACE } from './puzzles.js';
 import { audio } from './audio.js';
+import { INK, planet, skyMap, camera, portDial, cityMap, rock, balance, wagon, layer, swatch, bells } from './pictures.js';
 
-export const INK = { red: '#e5483f', blue: '#3c7be0', yellow: '#e9b628', green: '#3fa563', white: '#fbfbf5', purple: '#9455c9' };
 const colorName = (id) => T(COLORS.find((c) => c.id === id));
 const bulb = (id) => h('span', { class: 'bulb' }, h('i', { style: `background:${INK[id]}` }), h('b', null, colorName(id)));
 
@@ -91,12 +91,40 @@ function mazeSheet({ size, kind, walls, rows }) {
 const dots = (code) => h('span', { class: 'morse' }, [...code].map((c) => h('i', { class: c === '·' ? 'dot-s' : 'dash' })));
 const lines = (list) => h('ul', { class: 'notes' }, list.map((l) => h('li', null, T(l))));
 
+function shelfRow({ r, books }) {
+  const w = 52;
+  return s('svg', { viewBox: `0 0 ${books.length * w + 26} 150`, class: 'books' },
+    s('rect', { x: 0, y: 0, width: books.length * w + 26, height: 150, class: 'case' }),
+    books.map((b, i) => {
+      const top = 14 + b.tall * 5;
+      const x = 13 + i * w;
+      const pale = b.color === 'white' || b.color === 'yellow';
+      return s('g', null, s('rect', { x: x + 2, y: top, width: w - 5, height: 132 - top, rx: 3, fill: INK[b.color] }),
+        s('path', { d: `M${x + 2} ${top + 13}h${w - 5}M${x + 2} ${top + 19}h${w - 5}`, class: pale ? 'band ink' : 'band' }),
+        s('rect', { x: x + 6, y: 84, width: w - 13, height: 24, class: 'label' }), s('text', { x: x + w / 2 - 0.5, y: 102, 'text-anchor': 'middle', class: 'spine' }, b.code));
+    }),
+    s('rect', { x: 0, y: 132, width: books.length * w + 26, height: 18, class: 'plank' }), s('text', { x: 13, y: 146, class: 'plankname' }, t(['shelfTop', 'shelfMid', 'shelfLow'][r])));
+}
+
+const CHALK = { white: '#f7f7f2', black: '#222228', rust: '#a2482f', gold: '#e2b21f', lead: '#7f8894', green: '#8fd0a4', dark: '#39483a', blue: '#7db4ea' };
+const streak = (id) => s('svg', { viewBox: '0 0 90 34', class: 'streak', 'aria-hidden': 'true' }, s('rect', { x: 1, y: 1, width: 88, height: 32, rx: 4, fill: '#e9ebf2', stroke: '#1b1e3c', 'stroke-width': 1.5 }), s('path', { d: 'M12 22C28 10 52 26 78 12', stroke: CHALK[id], 'stroke-width': 8, 'stroke-linecap': 'round', fill: 'none' }));
+const magnet = (on) => s('svg', { viewBox: '0 0 40 36', class: 'magnet', 'aria-hidden': 'true' }, s('path', { d: 'M8 5V18A12 12 0 0 0 32 18V5', stroke: '#d5402f', 'stroke-width': 8, fill: 'none' }), s('path', { d: 'M8 3v6M32 3v6', stroke: '#e9ebf2', 'stroke-width': 8 }), on ? null : s('path', { d: 'M4 34L36 2', stroke: '#1b1e3c', 'stroke-width': 4 }));
+
+const TEST = {
+  streak: ({ v, l }) => [streak(v), h('span', null, T(l))],
+  hard: ({ l }) => [h('span', null, T(l))],
+  shine: ({ l }) => [h('span', null, T(l))],
+  magnet: ({ v, l }) => [magnet(v), h('span', null, T(l))],
+};
+const token = (x) => (typeof x === 'string' ? h('em', null, x) : h('b', { class: 'gas' }, x.gas));
+const part = ({ title, head, lines: text, art }) => h('section', null, h('h3', null, T(title)), head && art?.k !== 'board' ? h('p', { class: 'small' }, T(head)) : null, art ? ART[art.k](art) : lines(text));
+
 const ART = {
   plate: ({ items }) => h('div', { class: 'plate' }, items.map((g) => h('span', null, g))),
   table: ({ rows }) => h('div', { class: 'pairs' }, rows.map(([a, b]) => h('div', null, h('span', { class: 'sym' }, a), h('b', null, b)))),
   lamps: ({ items }) => h('div', { class: 'lamps' }, items.map(bulb)),
   colorfacts: ({ rows }) => h('div', { class: 'facts' }, rows.map((r) => h('div', null, bulb(r.c), h('em', null, '='), r.ref ? [bulb(r.ref), h('em', null, `${r.d < 0 ? '−' : '+'} ${Math.abs(r.d)}`)] : h('em', null, String(r.v))))),
-  tiles: ({ text, list, note }) => h('div', null, h('div', { class: 'tiles' }, (list || [...text]).map((c) => h('span', null, c))), note && h('p', { class: 'small' }, T(note))),
+  tiles: ({ text, list, note }) => h('div', null, h('div', { class: 'tiles' }, (list || [...text]).map((c) => h('span', null, c))), note ? h('p', { class: 'small' }, T(note)) : null),
   big: ({ rows }) => h('div', { class: 'bigtext' }, rows.map((r) => h('p', null, T(r)))),
   alphabet: ({ note }) => h('div', null, h('div', { class: 'tiles tight' }, [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => h('span', null, c))), h('p', { class: 'small' }, T(note))),
   switchmap: ({ target, rows }) => h('div', null,
@@ -105,8 +133,9 @@ const ART = {
   morse: ({ code }) => h('div', null, h('div', { class: 'tape' }, code.map(dots)), h('button', { onclick: () => audio.play('morse', code) }, t('playSignal'))),
   codes: ({ rows }) => h('div', { class: 'pairs codes' }, rows.map(([a, b]) => h('div', null, h('b', null, a), dots(b)))),
   board: ({ rows }) => h('table', { class: 'board' }, h('tr', null, h('th'), [1, 2, 3, 4, 5].map((n) => h('th', null, String(n)))), rows.map((r) => h('tr', null, h('th', null, r.r), r.cells.map((c) => h('td', null, c))))),
-  formula: ({ rows }) => h('ol', { class: 'formula' }, rows.map((r) => h('li', null, r))),
+  formula: ({ rows }) => h('ol', { class: 'formula' }, rows.map((r) => h('li', { value: r.n, 'data-n': r.n }, r.s))),
   wires: ({ items }) => s('svg', { viewBox: '0 0 320 210', class: 'wiring' }, s('rect', { x: 2, y: 2, width: 316, height: 206, rx: 6, class: 'boxback' }), items.map((id, i) => {
+    if (!id) return null; // this wire is on somebody else's sheet
     const y = 28 + i * 38;
     const d = `M44 ${y}C110 ${y + (i % 2 ? 22 : -18)} 190 ${y + (i % 2 ? -20 : 20)} 224 ${y}`;
     return [s('path', { d, stroke: '#0d0f22', 'stroke-width': 13, fill: 'none' }), s('path', { d, stroke: INK[id], 'stroke-width': 8, fill: 'none' }), s('text', { x: 24, y: y + 7, 'text-anchor': 'middle', class: 'wnum' }, String(i + 1)), s('text', { x: 238, y: y + 7, class: 'wname' }, colorName(id))];
@@ -116,7 +145,28 @@ const ART = {
   maze: mazeSheet,
   wave: ({ h: height, p }) => scope(height, p),
   clock: ({ m }) => h('div', { class: 'photo' }, dial(m)),
-  punch: ({ holes }) => h('table', { class: 'board punch' }, h('tr', null, h('th'), [1, 2, 3, 4].map((n) => h('th', null, String(n)))), [0, 1, 2, 3].map((r) => h('tr', null, h('th', null, 'ABCD'[r]), [0, 1, 2, 3].map((c) => h('td', { class: holes.includes(r * 4 + c) ? 'hole' : '' }))))),
+  punch: ({ holes, rows }) => h('table', { class: 'board punch' }, h('tr', null, h('th'), [1, 2, 3, 4].map((n) => h('th', null, String(n)))), rows.map((r) => h('tr', null, h('th', null, 'ABCD'[r]), [0, 1, 2, 3].map((c) => h('td', { class: holes.includes(r * 4 + c) ? 'hole' : '' }))))),
+  stack: ({ parts }) => h('div', { class: 'parts' }, parts.map(part)),
+  // archive
+  shelf: ({ shelves }) => h('div', { class: 'shelves' }, shelves.map(shelfRow)),
+  cards: ({ rows, look }) => h('div', { class: `cards ${look}` }, rows.map((r) => h('div', null, h('b', null, T(r.top)), r.items.length ? h('ul', null, r.items.map((x) => h('li', null, T(x)))) : h('p', null, t('nobody'))))),
+  // station
+  planets: ({ rows }) => h('div', { class: 'planets' }, rows.map((r) => h('figure', null, planet(r.id), h('figcaption', null, T(r.name))))),
+  stars: ({ cols, rows, sky }) => skyMap({ cols, rows, sky: sky.map((x) => ({ ...x, name: x.name && T(x.name) })) }),
+  gas: ({ rows }) => h('div', { class: 'facts' }, rows.map((r) => h('div', null, r.map(token)))),
+  camera,
+  port: ({ hour }) => portDial(hour),
+  // detective
+  streets: (a) => cityMap({ ...a, marks: a.marks.map((m) => ({ ...m, label: T(m.name).replace(/^the /, '') })) }),
+  // mine
+  samples: ({ rows }) => h('div', { class: 'samples' }, rows.map((r) => h('div', null, h('b', null, t('sample', { n: r.id })), h('ul', null, r.tests.map((x) => h('li', null, TEST[x.k](x))))))),
+  minerals: ({ rows }) => h('div', { class: 'minerals' }, rows.map((m) => h('div', null, rock(m.color), h('div', null, h('b', null, T(m)), h('p', null, t('hardness', { n: m.hard }), ' · ', T(m.shine)), h('p', { class: 'line' }, streak(m.streak.id), h('span', null, T(m.streak))), h('p', { class: 'line' }, magnet(m.magnet), h('span', null, T(m.pull))))))),
+  scales: ({ rows }) => h('div', { class: 'scales' }, rows.map((r) => (r.wagon ? h('figure', null, h('figcaption', null, t('wagon', { n: r.wagon })), wagon(r.load)) : h('figure', null, balance(r), h('figcaption', { class: 'keys-ore' }, [r.left, ...r.right.map((x) => x.ore)].map((id) => h('span', { class: `ore-${id}` }, t(`ore_${id}`)))))))),
+  strata: ({ layers }) => s('svg', { viewBox: `0 0 300 ${layers.length * 46 + 8}`, class: 'column' }, layers.map((l, i) => [layer(l.id, 10, 4 + i * 46, 130, 46), s('text', { x: 156, y: 33 + i * 46, class: 'wname' }, T(l))])),
+  layers: ({ rows }) => h('div', { class: 'pairs layers' }, rows.map((r) => h('div', null, swatch(r.id), h('span', null, T(r)), h('b', null, t('metres', { n: r.m }))))),
+  ticket: ({ rows }) => h('dl', { class: 'ticket' }, rows.map((r) => [h('dt', null, T(r.tag)), h('dd', null, T(r.v))])),
+  bells: ({ rings }) => h('div', null, h('ol', { class: 'rings' }, rings.map((n) => h('li', null, bells(n)))), h('button', { onclick: () => audio.play('bells', rings) }, t('playSignal'))),
+  bellcode: ({ rows }) => h('div', { class: 'facts' }, rows.map((r) => h('div', null, bells(r.r), h('em', null, '='), h('span', null, `${r.m > 0 ? '↓' : '↑'} ${T(r.say)}`)))),
 };
 
 export function documentView(fragment) {

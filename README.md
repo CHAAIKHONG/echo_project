@@ -4,8 +4,11 @@
 
 1–6 人合作侦探解谜，在浏览器里直接玩：**https://chaaikhong.github.io/echo_project/**
 
-- 3 条故事线，9 个案子，15 种锁，答案每次都不同
-- 每日谜案（全世界同一份）和无限的随机悬案
+- 4 个主题（旧档案馆、空间站、侦探、矿井），每个 6 关，共 24 关。每个主题有自己的谜题，答案每次都不同
+- 每道锁的线索和人数一样多：两个人两条，四个人四条
+- 第一次玩先上一课新手教学，卡住了有一步一步的提示
+- 每日谜案（全世界同一份）和每个主题的随机案子
+- 新房间从第一关开始，房间就是存档，下次可以继续
 - 房间码联机、内置语音、聊天、共用笔记、标记；一个人也能玩，带三片镜片
 - 3D 第一人称和俯视随时切换，电脑和手机都行，中文 / English
 
@@ -26,10 +29,13 @@ npm run build           # dist/web，放到 gh-pages 分支
 npm run build:crazygames
 ```
 
-- `js/levels.js` 案子和故事，`js/puzzles.js` 谜题，`js/docs.js` 文件画面，`js/locks.js` 锁具
+- `js/levels.js` 主题、案子和故事；谜题在 `js/puzzles-archive.js`、`puzzles-station.js`、`puzzles-detective.js`、`puzzles-mine.js`
+- `js/docs.js` 线索画面，`js/locks.js` 锁具，`js/pictures.js` 两边共用的图
+- `js/rooms.js` 房间存档
 - `js/scenery.js` 场景，`js/textures.js` 全部由程序画出来的材质，`js/audio.js` 全部由程序合成的音乐和音效
 - `js/platform.js` 网页、CrazyGames、桌面版的差别都在这里
-- 加案子：在 `js/levels.js` 某条故事线的 `levels` 里加一项，然后跑 `npm test`
+- 加案子：在 `js/levels.js` 某个主题的 `levels` 里加一项，然后跑 `npm test`
+- 主题照片：改了场景以后跑 `node tools/build.mjs test && node tools/photos.mjs`，照片存到 `img/`
 
 ## 联机设置（Firebase）
 
@@ -37,14 +43,15 @@ npm run build:crazygames
 
 ## 广告（可选）
 
-`js/links.js` 的 `ADSENSE_CLIENT` 是空的时候，网页版没有广告，所有案子玩过上一个就能打开。填上通过 Google H5 Games Ads 审核的编号后，每条故事线 `free` 之后的案子会封存，看一支广告或上一案拿三星就能打开。在网址后面加 `?ads=test` 可以用 Google 的示范广告试玩。
+`js/links.js` 的 `ADSENSE_CLIENT` 是空的时候，网页版没有广告，所有案子玩过上一个就能打开。填上通过 Google H5 Games Ads 审核的编号后，每个主题 `free` 之后的案子会封存，看一支广告或上一案拿三星就能打开。在网址后面加 `?ads=test` 可以用 Google 的示范广告试玩。
 
 ## 已知限制
 
 - 免费的 Firebase 方案同时最多 100 人连线。
 - 语音是玩家之间直连，有些公司或手机网络会连不上，这时用文字聊天。
 - 答案在玩家的浏览器里计算，懂程序的人可以作弊。
-- 拿到房间码的人就能进大厅。最后一个人从菜单离开时房间会删除；大家直接关掉网页的话，房间会留在数据库里。
+- 拿到房间码的人就能进大厅。
+- 房间会留在数据库里当存档，直到房里每个人都在“继续上次的房间”那里按删除。清掉浏览器资料的人看不到自己的存档列表，但输入房间码还是进得去。
 
 ## 授权
 

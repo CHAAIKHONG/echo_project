@@ -136,6 +136,7 @@ const MOODS = {
   archive: { beat: 0.78, chords: [[38, 45, 53, 57, 60], [36, 43, 52, 55, 58], [34, 41, 50, 53, 57], [33, 40, 49, 52, 55]], scale: [62, 65, 69, 70, 72, 77], lead: 'pluck', density: 0.22, air: 0.012 },
   station: { beat: 0.9, chords: [[40, 47, 52, 59, 66], [36, 43, 52, 59, 62], [38, 45, 54, 57, 64], [33, 45, 52, 59, 60]], scale: [71, 74, 76, 78, 83, 86], lead: 'glass', density: 0.24, air: 0.02 },
   noir: { beat: 0.66, chords: [[36, 46, 51, 55, 62], [41, 48, 56, 60, 63], [38, 48, 53, 56, 60], [43, 47, 53, 59, 63]], scale: [60, 63, 65, 66, 67, 70, 75], lead: 'keys', density: 0.34, bass: true, air: 0.016 },
+  mine: { beat: 0.92, chords: [[34, 46, 53, 58, 61], [37, 44, 53, 56, 61], [32, 44, 51, 56, 60], [30, 42, 49, 54, 58]], scale: [65, 68, 70, 73, 75, 77], lead: 'pluck', density: 0.18, air: 0.03 },
   sea: { beat: 1.0, chords: [[33, 45, 52, 55, 59], [31, 43, 50, 57, 59], [36, 43, 52, 55, 62], [35, 42, 50, 57, 61]], scale: [64, 67, 69, 71, 74, 79], lead: 'glass', density: 0.2, air: 0.028 },
   theatre: { beat: 0.5, chords: [[45, 52, 57, 60, 64], [44, 52, 56, 59, 64], [41, 48, 57, 60, 65], [40, 47, 56, 59, 62]], scale: [69, 71, 72, 74, 76, 77, 80], lead: 'keys', density: 0.42, waltz: true, air: 0 },
   snow: { beat: 0.84, chords: [[41, 48, 57, 60, 67], [38, 45, 57, 60, 65], [46, 53, 57, 62, 65], [36, 48, 55, 58, 64]], scale: [72, 74, 77, 79, 81, 84], lead: 'pluck', density: 0.26, air: 0.022 },
@@ -218,7 +219,7 @@ const chime = (notes, gap, gain = 0.12) => notes.forEach((n, i) => tone({ freq: 
 const SFX = {
   click: () => { noise({ length: 0.03, gain: 0.12, freq: 2600 }); tone({ freq: 900, to: 500, release: 0.04, gain: 0.05 }); },
   step(kit) {
-    const f = kit === 'station' ? 1500 : kit === 'noir' ? 1100 : 480;
+    const f = kit === 'station' ? 1500 : kit === 'noir' ? 1100 : kit === 'mine' ? 760 : 480;
     noise({ length: 0.08, gain: 0.05 + Math.random() * 0.02, freq: f * (0.85 + Math.random() * 0.3), q: 1.2, send: 0.12 });
     tone({ freq: kit === 'station' ? 170 : 95, to: 60, release: 0.07, gain: 0.08 });
   },
@@ -236,6 +237,18 @@ const SFX = {
   win: () => { chime([57, 64, 69, 73, 76, 81], 0.13, 0.13); [57, 61, 64, 69].forEach((n) => tone({ freq: midi(n), at: 0.85, attack: 0.1, hold: 0.9, release: 1.6, gain: 0.05, type: 'sawtooth', filter: 1400, send: 0.6 })); },
   lose: () => [[57, 60, 64], [55, 58, 62], [53, 56, 60]].forEach((c, k) => c.forEach((n) => tone({ freq: midi(n - 12), at: k * 0.42, attack: 0.04, hold: 0.2, release: 0.9, gain: 0.08, type: 'sawtooth', filter: 700, send: 0.5 }))),
   stamp: () => { noise({ length: 0.09, gain: 0.5, freq: 300, type: 'lowpass' }); tone({ freq: 130, to: 50, release: 0.13, gain: 0.5 }); },
+  /** Mine shaft bell: rings[k] strokes, then a pause before the next signal. */
+  bells(rings) {
+    let at = 0;
+    for (const n of rings) {
+      for (let i = 0; i < n; i++) {
+        tone({ freq: 880, at, attack: 0.002, release: 0.9, gain: 0.16, type: 'triangle', send: 0.4 });
+        tone({ freq: 880 * 2.76, at, attack: 0.002, release: 0.35, gain: 0.05, send: 0.3 });
+        at += 0.34;
+      }
+      at += 0.75;
+    }
+  },
   /** Plays one letter group or a whole message; returns nothing, runs on its own clock. */
   morse(codes) {
     let at = 0;

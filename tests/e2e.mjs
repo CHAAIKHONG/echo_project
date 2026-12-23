@@ -49,11 +49,25 @@ export async function operate(page, i) {
       left.splice(left.indexOf(id), 1);
     }
   } else if (input.kind === 'choice') await click(`.choices button >> nth=${input.options.findIndex((o) => o.id === answer)}`);
-  else if (input.kind === 'wave') { for (let k = 0; k < 4; k++) await click(`.tuner .stepper >> nth=${k} >> button >> nth=1`, Number(answer[k]) - 1); } else if (input.kind === 'clock') {
+  else if (input.kind === 'wave') { for (let k = 0; k < answer.length; k++) await click(`.tuner .stepper >> nth=${k} >> button >> nth=1`, Number(answer[k]) - 1); } else if (input.kind === 'clock') {
     await click('.stepper >> nth=0 >> button >> nth=1', Math.floor(answer / 60));
     await click('.stepper >> nth=1 >> button >> nth=1', (answer % 60) / 5);
   } else if (input.kind === 'punch') { for (let k = 0; k < 16; k++) if (answer[k] === '1') await click(`.punch.input button >> nth=${k}`); } else if (input.kind === 'maze') {
     for (const m of answer) await page.keyboard.press({ U: 'ArrowUp', D: 'ArrowDown', L: 'ArrowLeft', R: 'ArrowRight' }[m]);
+  } else if (input.kind === 'stars') { for (const id of answer.split(',')) await click(`[data-star="${id}"]`); } else if (input.kind === 'valves') { for (let k = 0; k < answer.length; k++) await click(`.valves .stepper >> nth=${k} >> button >> nth=1`, Number(answer[k])); } else if (input.kind === 'dock') {
+    const [x, y, hour] = answer.split(',').map(Number);
+    await click(x > 0 ? '.go-R' : '.go-L', Math.abs(x));
+    await click(y > 0 ? '.go-U' : '.go-D', Math.abs(y));
+    await click('.spin-r', hour % 12);
+  } else if (input.kind === 'map') await click(`[data-cell="${answer}"]`);
+  else if (input.kind === 'pick') { for (const [k, id] of answer.split(',').entries()) await click(`.trays > div >> nth=${k} >> button >> nth=1`, input.options.findIndex((o) => o.id === id) + 1); } else if (input.kind === 'drill') {
+    await click('.lock .centre button >> nth=3', Math.floor(answer / 10));
+    await click('.lock .centre button >> nth=2', answer % 10);
+  } else if (input.kind === 'track') { for (let k = 0; k < answer.length; k++) await click(`.levers > div >> nth=${k} >> button >> nth=${answer[k] === 'L' ? 0 : 1}`); } else if (input.kind === 'lift') { for (const n of answer) await click(`.levels button >> nth=${n - 1}`); } else if (input.kind === 'tray') {
+    for (const [k, id] of answer.split(',').entries()) {
+      await click(`.tray button >> nth=${k}`);
+      await click(`.stock button >> nth=${input.gems.findIndex((g) => g.id === id)}`);
+    }
   } else throw new Error(`no way to operate ${input.kind}`);
 }
 
@@ -82,6 +96,28 @@ export async function solveCase(page, name) {
   await page.waitForSelector('.report.won', { timeout: 6000 });
 }
 
+/** The help explains how to start at once, then goes on step by step until it shows the answer. */
+async function helpSteps(page) {
+  await page.keyboard.press('h');
+  await page.waitForSelector('.clues li');
+  const { clues, solution, start } = await here(page, () => { const p = window.__game.session.game.puzzles[0]; return { clues: p.fragments.length, solution: p.solution, start: p.hints[0] }; });
+  assert.equal(await page.locator('.clues li').count(), clues);
+  await page.click('.hintbox .primary');
+  await page.waitForSelector('.steps .hint');
+  assert.ok((await page.textContent('.steps')).includes(start.zh) || (await page.textContent('.steps')).includes(start.en));
+  assert.equal(await page.locator('.hintbox .primary:disabled').count(), 1, 'the next step takes a moment');
+  // pretend that time has passed
+  for (const n of [2, 3, 4]) {
+    await here(page, (k) => window.__game.session.room.update({ [`hints/0/${k}`]: 1 }), n - 2);
+    await page.waitForSelector('.hintbox .primary:not(:disabled)');
+    await page.click('.hintbox .primary');
+    await page.waitForFunction((k) => document.querySelectorAll('.steps .hint').length === k, n);
+  }
+  const answer = await page.textContent('.steps .final');
+  assert.ok(answer.includes(solution.zh) || answer.includes(solution.en));
+  await page.keyboard.press('Escape');
+}
+
 async function tutorial(page, base) {
   await page.goto(base);
   await page.click('.entry.lead');
@@ -98,8 +134,16 @@ async function tutorial(page, base) {
   await page.keyboard.up('w');
   await page.waitForFunction((x) => document.querySelector('.coach p').textContent !== x, first, { timeout: 5000 });
   await solveCase(page, 'tutorial');
-  await page.click('.report .primary'); // straight into the first real case
-  await page.waitForFunction(() => window.__game.session?.state.meta.levelId === 'archive-1' && window.__game.session.state.meta.status === 'playing' && document.querySelector('.timer:not([hidden])'));
+  await page.click('.report .primary'); // on to what was chosen before the training: the themes
+  await page.waitForSelector('.prints');
+  assert.equal(await page.locator('.print').count(), await here(page, () => window.__game.allLevels().filter((l) => l.index === 0).length));
+  await page.click('.print[data-theme=mine]');
+  await page.waitForSelector('.case[aria-pressed=true]');
+  assert.equal(await page.locator('.cases > .case').count(), 6);
+  assert.equal(await page.locator('.cases > .case:not(:disabled)').count(), 1, 'a new player starts with the first case');
+  await page.click('.folder .primary');
+  await page.waitForFunction(() => window.__game.session?.state.meta.levelId === 'mine-1' && window.__game.session.state.meta.status === 'playing' && document.querySelector('.timer:not([hidden])'));
+  await helpSteps(page);
 }
 
 async function playLevel(page, id) {
@@ -128,7 +172,7 @@ async function main() {
     await probe.waitForSelector('.entry');
     const wanted = process.env.ONLY?.split(',');
     const withTutorial = !wanted || wanted.includes('tutorial');
-    const levels = wanted ? wanted.filter((id) => id !== 'tutorial') : [...await here(probe, () => window.__game.allLevels().map((l) => l.id)), 'cold-3-AAAAA', 'cold-3-BBBBB', 'cold-3-CCCCC', 'daily-2026-12-25'];
+    const levels = wanted ? wanted.filter((id) => id !== 'tutorial') : [...await here(probe, () => window.__game.allLevels().map((l) => l.id)), 'cold-3-AAAAA-archive', 'cold-3-BBBBB-station', 'cold-3-CCCCC-detective', 'cold-3-DDDDD-mine', 'daily-2026-12-25'];
     await probe.context().close();
     const queue = [...levels];
     const work = async () => {
@@ -143,7 +187,7 @@ async function main() {
       await page.context().close();
     };
     const jobs = Array.from({ length: Math.min(WORKERS, levels.length) }, work);
-    if (withTutorial) jobs.push(newPage(false).then((p) => tutorial(p, base)).then(() => console.log('ok  tutorial, then the first case')));
+    if (withTutorial) jobs.push(newPage(false).then((p) => tutorial(p, base)).then(() => console.log('ok  training, themes, first case and hints')));
     await Promise.all(jobs);
     assert.deepEqual(errors, []);
     console.log(`all ${levels.length} cases can be finished`);

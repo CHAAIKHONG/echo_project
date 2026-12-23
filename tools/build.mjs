@@ -57,6 +57,7 @@ export async function build({ platform = 'web', ads = false, debug = false, entr
   await writeFile(join(out, 'index.html'), html(page));
   await writeFile(join(out, 'version.json'), JSON.stringify({ build: id }));
   await cp(join(root, 'icon.svg'), join(out, 'icon.svg'));
+  await cp(join(root, 'img'), join(out, 'img'), { recursive: true });
   await cp(join(root, 'privacy.html'), join(out, 'privacy.html'));
   await cp(join(root, 'tools/fonts/OFL.txt'), join(out, 'fonts/OFL.txt'));
   if (platform === 'web') await writeFile(join(out, '.nojekyll'), '');

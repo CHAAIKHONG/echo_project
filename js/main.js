@@ -3,7 +3,7 @@ import { initPlatform, platform } from './platform.js';
 import { firebaseConfig } from './firebase-config.js';
 import { localBackend, firebaseBackend, newRoomCode } from './net.js';
 import { createVoice } from './voice.js';
-import { LINES, THEMES, allLevels, getLevel, isUnlocked, caseAccess, levelSeconds, dailyId, today } from './levels.js';
+import { LINES, THEMES, allLevels, getLevel, isUnlocked, caseAccess, levelSeconds, themeOf, hasRandomCases, dailyId, today } from './levels.js';
 import { createGame, secondsLeft, clock } from './game.js';
 import { createWorld, SPOTS } from './world.js';
 import { centreZ } from './scenery.js';
@@ -14,6 +14,7 @@ import { initLang, getLang, setLang, T, t } from './i18n.js';
 import { h, toast, PLAYER_COLORS } from './dom.js';
 import { audio } from './audio.js';
 import { filterText } from './filter.js';
+import { savedRooms, rememberRoom, forgetRoom, CLEAN } from './rooms.js';
 import { getSettings, saveSettings, loadProgress, loadStats, loadUnsealed, saveUnsealed, recordWin, streak, AWARDS } from './store.js';
 import { STEAM_URL, PRIVACY_URL } from './links.js';
 /* global BUILD */
@@ -21,11 +22,11 @@ import { STEAM_URL, PRIVACY_URL } from './links.js';
 const app = document.getElementById('app');
 const backdropEl = document.getElementById('backdrop');
 const MAX_PLAYERS = 6;
-const PROTOCOL = 2; // bump when old and new clients can no longer share a room
+const PROTOCOL = 3; // bump when old and new clients can no longer share a room
 const BUILD_ID = typeof BUILD === 'undefined' ? 'dev' : BUILD;
 
 let backend = null;
-let session = null; // { room, code, uid, practice, voice, state, game, view, won }
+let session = null; // { room, code, uid, practice, voice, state, game, view, won, theme, after }
 let busy = false;
 let backdrop = null; // { world, theme }
 
@@ -51,13 +52,15 @@ function screen(cls, ...children) {
   app.replaceChildren(h('main', { class: `page ${cls}` }, ...children));
 }
 
-const access = (id) => caseAccess(id, { progress: loadProgress(), unsealed: loadUnsealed(), ads: platform.rewardedAds });
+/** Closed cases and their stars: your own when you play alone, the room's when you play with friends. */
+const progressOf = (s) => (!s || s.practice ? loadProgress() : s.state?.save?.progress || {});
+const unsealedOf = (s) => (!s || s.practice ? loadUnsealed() : Object.keys(s.state?.save?.unsealed || {}));
+const access = (id, progress = progressOf(session)) => caseAccess(id, { progress, unsealed: unsealedOf(session), ads: platform.rewardedAds });
 
 /** The story case to continue with: the first open one without a star, or else the first sealed one. */
-function nextCase() {
-  const progress = loadProgress();
-  const left = allLevels().filter((l) => !progress[l.id] && isUnlocked(l.id, progress));
-  return left.find((l) => access(l.id) === 'open') || left[0] || allLevels()[0];
+function nextCase(progress = progressOf(session), levels = allLevels()) {
+  const left = levels.filter((l) => !progress[l.id] && isUnlocked(l.id, progress));
+  return left.find((l) => access(l.id, progress) === 'open') || left[0] || levels[0];
 }
 
 /** Shows an ad with the rest of the game covered and silent. Resolves true if it was watched to the end. */
@@ -74,33 +77,38 @@ async function watchAd(type) {
 /** Offers the ad for a sealed case. Resolves true once the case is open. */
 async function unseal(id) {
   if (!await watchAd('rewarded')) { toast(t('unsealFailed'), 'bad'); return false; }
-  saveUnsealed(id);
+  if (!session || session.practice) saveUnsealed(id);
+  else await session.room.update({ [`save/unsealed/${id}`]: 1 });
   audio.play('unlock');
   toast(t('unsealed', { name: T(getLevel(id).name) }), 'good');
   return true;
 }
 
 // ---- menu ----
+const trained = () => Boolean(loadProgress().tutorial || loadStats().solved);
+/** The first time, whatever you choose starts with the training; your choice follows right after it. */
+const begin = (next) => (trained() ? next() : enter({ solo: true, start: 'tutorial', after: next }));
+
 function home() {
   platform.leaveRoom();
   audio.music('menu');
-  const progress = loadProgress();
   const stats = loadStats();
-  const fresh = !progress.tutorial && !stats.solved;
-  const up = nextCase();
+  const up = nextCase(loadProgress());
   setBackdrop(up.line.theme);
   const dailyStars = stats.daily[today()];
   const days = streak(stats);
   const row = (name, note, onclick, cls = '') => h('button', { class: `entry ${cls}`, onclick: () => { audio.play('click'); onclick(); } }, h('b', null, name), h('span', null, note));
   const dailyNote = [dailyStars ? t('dailyDone') : t('dailyOpen'), days ? t('streak', { n: days }) : ''].filter(Boolean).join(getLang() === 'zh' ? '，' : ', ');
+  const rooms = savedRooms().length;
   screen('home',
     h('div', { class: 'masthead' }, h('h1', { 'data-text': t('title') }, t('title')), h('p', null, t('tagline'))),
     h('nav', { class: 'entries' },
-      fresh ? row(t('playFirst'), t('playFirstNote'), () => startSolo('tutorial'), 'lead')
-        : row(t('solo'), T(up.name), () => enter({ solo: true }), 'lead'),
-      row(t('friends'), t('friendsNote'), () => friends()),
-      row(t('daily'), dailyNote, () => startSolo(dailyId())),
+      trained() ? null : h('p', { class: 'small' }, t('trainingFirst')),
+      row(t('solo'), t('soloNote', { themes: LINES.length, cases: allLevels().length }), () => begin(() => enter({ solo: true })), 'lead'),
+      row(t('friends'), rooms ? t('friendsSaved', { n: rooms }) : t('friendsNote'), () => begin(() => friends())),
+      row(t('daily'), dailyNote, () => begin(() => startSolo(dailyId()))),
       h('div', { class: 'row small-entries' },
+        button(t('training'), () => startSolo('tutorial'), 'quiet'),
         button(t('archive'), archive, 'quiet'),
         button(t('settings'), () => openSettings(home), 'quiet'),
         button(getLang() === 'zh' ? 'English' : '中文', () => { setLang(getLang() === 'zh' ? 'en' : 'zh'); home(); }, 'quiet'),
@@ -108,6 +116,8 @@ function home() {
         STEAM_URL && !platform.desktop && !platform.portal ? h('a', { class: 'quiet', href: STEAM_URL, target: '_blank', rel: 'noopener' }, 'Steam') : null,
         h('a', { class: 'quiet', href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, t('privacy')))));
 }
+
+const starCount = (progress) => Object.values(progress).reduce((n, x) => n + x, 0);
 
 function friends(code = '') {
   const saved = platform.storage.get('echo-name') || '';
@@ -120,17 +130,49 @@ function friends(code = '') {
     return value;
   };
   const join = () => { const nick = need(); if (nick) enter({ nick, code: codeInput.value.trim().toUpperCase() }); };
+  const roomCard = (room) => {
+    const { progress } = room;
+    const erase = button(t('eraseRoom'), () => {
+      if (!erase.classList.contains('sure')) { erase.classList.add('sure'); erase.textContent = t('eraseSure'); return; }
+      forgetRoom(room.code);
+      dropRoom(room.code);
+      friends(code);
+    }, 'quiet');
+    return h('li', null,
+      h('strong', null, room.code),
+      h('div', null, h('b', null, room.names.length ? t('roomWith', { names: room.names.map(filterText).join(getLang() === 'zh' ? '、' : ', ') }) : t('roomAlone')),
+        h('span', null, Object.keys(progress).length ? t('roomDone', { n: Object.keys(progress).length, total: allLevels().length, stars: starCount(progress) }) : t('roomFresh'))),
+      button(t('continueRoom'), () => { const nick = need(); if (nick) enter({ nick, code: room.code, restore: room }); }, 'primary'), erase);
+  };
+  const rooms = code ? [] : savedRooms();
   screen('friends',
     button(t('back'), home, 'quiet backlink'),
     h('h1', { class: 'title' }, t('friends')),
-    h('section', { class: 'paper stack' },
-      name,
-      code ? null : button(t('create'), () => { const nick = need(); if (nick) enter({ nick, create: true }); }, 'primary big'),
-      code ? null : h('p', { class: 'small' }, t('orJoin')),
-      h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); join(); } }, codeInput, h('button', { class: code ? 'primary' : '' }, t('join')))),
+    h('div', { class: 'friendsdesk' },
+      h('section', { class: 'paper stack' },
+        name,
+        code ? null : button(t('create'), () => { const nick = need(); if (nick) enter({ nick, create: true }); }, 'primary big'),
+        code ? null : h('p', { class: 'small' }, t('createNote')),
+        code ? null : h('p', { class: 'small' }, t('orJoin')),
+        h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); join(); } }, codeInput, h('button', { class: code ? 'primary' : '' }, t('join')))),
+      rooms.length ? h('section', { class: 'saves' }, h('h2', null, t('savedRooms')), h('ul', null, rooms.map(roomCard))) : null),
     firebaseConfig ? null : h('p', { class: 'notice' }, t('localMode')));
   (saved ? codeInput : name).focus();
   if (!saved) platform.username().then((u) => { if (u && !name.value) name.value = u.slice(0, 14); });
+}
+
+/** Leaves a saved room for good; the last one out takes the room with them. */
+async function dropRoom(code) {
+  try {
+    const net = await onlineBackend();
+    const room = net.room(code);
+    const state = await room.get();
+    if (!state) return;
+    const others = Object.entries(state.players || {}).some(([id, p]) => id !== net.uid && p.name);
+    await room.leave(others ? 'player' : 'room');
+  } catch (error) {
+    console.warn(error); // offline: it is off this list in any case
+  }
 }
 
 // ---- my files ----
@@ -196,8 +238,19 @@ function actingHost(state) {
 }
 
 const startSolo = (levelId) => enter({ solo: true, start: levelId });
+const newMeta = (room, uid) => ({ v: PROTOCOL, hostId: uid, status: 'lobby', levelId: '', createdAt: room.now() });
 
-async function enter({ nick, create, code, solo, start }) {
+/** Whether this player can walk back into the match that is still running in an empty room. */
+const canResume = (state, uid, now) => state.meta.status === 'lobby'
+  || (state.meta.status === 'playing' && Array.from(state.meta.roster || []).includes(uid) && Boolean(getLevel(state.meta.levelId)) && secondsLeft(state, now) > 0);
+
+/** Clears the finished or abandoned match and selects the next case of the team's own progress. */
+function backToLobby(state) {
+  const progress = state.save?.progress || {};
+  return { ...CLEAN, signals: null, 'meta/status': 'lobby', 'meta/roster': null, 'meta/endedAt': null, 'meta/bonus': null, 'meta/levelId': Object.keys(progress).length ? nextCase(progress).id : '' };
+}
+
+async function enter({ nick, create, code, solo, start, restore, after }) {
   if (busy) return;
   if (session) await leave(true);
   if (!solo && !create && !/^[A-Z2-9]{5}$/.test(code)) { toast(t('badCode'), 'bad'); return; }
@@ -214,19 +267,27 @@ async function enter({ nick, create, code, solo, start }) {
         room = net.room(code);
         state = await room.get();
       } while (state);
-      await room.update({ meta: { v: PROTOCOL, hostId: uid, status: 'lobby', levelId: nextCase().id, createdAt: room.now() } });
+      await room.update({ meta: newMeta(room, uid), ...(solo ? {} : { save: { startedAt: room.now() } }) });
     } else {
       room = net.room(code);
       state = await room.get();
+      if (!state?.meta && restore) { // the room is gone, but this browser still has its save
+        await room.update({ meta: newMeta(room, uid), save: { startedAt: room.now(), progress: restore.progress, unsealed: restore.unsealed } });
+        state = await room.get();
+      }
       if (!state?.meta) return void toast(t('noRoom', { code }), 'bad');
       if (state.meta.v !== PROTOCOL) return void toast(t('oldRoom'), 'bad');
+      if (!onlinePlayers(state).some(([id]) => id !== uid) && !canResume(state, uid, room.now())) {
+        await room.update(backToLobby(state)); // nobody is inside: open the save where the team left off
+        state = await room.get();
+      }
       const rejoin = Boolean(state.players?.[uid]);
       if (state.meta.status === 'playing' && !Array.from(state.meta.roster || []).includes(uid)) return void toast(t('inGame'), 'bad');
       if (!rejoin && onlinePlayers(state).length >= MAX_PLAYERS) return void toast(t('roomFull'), 'bad');
     }
     const joinedAt = state?.players?.[uid]?.joinedAt || room.now();
     await room.update({ [`players/${uid}/name`]: nick || 'Agent', [`players/${uid}/joinedAt`]: joinedAt, [`players/${uid}/online`]: true, [`players/${uid}/left`]: null, [`players/${uid}/voice`]: null, [`players/${uid}/muted`]: null });
-    session = { room, code, uid, practice: Boolean(solo), voice: createVoice(room, uid), state: null, game: null, view: '', won: '' };
+    session = { room, code, uid, practice: Boolean(solo), voice: createVoice(room, uid), state: null, game: null, view: '', won: '', after };
     if (!solo) {
       if (!platform.portal && !platform.desktop) history.replaceState(null, '', `?room=${code}`);
       platform.enterRoom(code, true);
@@ -253,9 +314,14 @@ async function leave(silent) {
   session = null;
   s.game?.dispose();
   s.voice.stop();
-  // someone who only lost the connection may still come back, so their seat keeps the room alive
-  const others = Object.entries(s.state?.players || {}).some(([id, p]) => id !== s.uid && p.name && !p.left);
-  await s.room.leave(!others ? 'room' : s.state.meta.status === 'playing' ? 'offline' : 'player').catch(console.warn);
+  // a room shared with friends is a save and stays; the last one out only clears the match.
+  // Someone who merely lost the connection may still come back to it.
+  if (!s.practice && s.state) {
+    remember(s);
+    const others = Object.entries(s.state.players || {}).some(([id, p]) => id !== s.uid && p.name && !p.left);
+    if (!others) await s.room.update(backToLobby(s.state)).catch(console.warn);
+  }
+  await s.room.leave(s.practice ? 'room' : 'offline').catch(console.warn);
   platform.leaveRoom();
   if (!platform.portal && !platform.desktop) history.replaceState(null, '', location.pathname);
   if (silent !== true) home();
@@ -274,6 +340,11 @@ async function toggleVoice() {
   s.game?.redraw();
 }
 
+const remember = (s) => rememberRoom(s.code, {
+  names: Object.entries(s.state.players || {}).filter(([id, p]) => id !== s.uid && p.name).map(([, p]) => p.name),
+  save: s.state.save,
+});
+
 function onState(state) {
   if (!session) return;
   if (!state?.meta) {
@@ -281,6 +352,7 @@ function onState(state) {
     return;
   }
   session.state = state;
+  if (!session.practice) remember(session);
   session.voice.sync(state);
   render();
 }
@@ -307,7 +379,7 @@ function render() {
         room: s.room, uid: s.uid, practice: s.practice, voice: s.voice, state,
         actingHost: () => actingHost(session.state), onVoice: toggleVoice, onLeave: leave,
         onAwards: showAwards, onSettings: () => openSettings(() => s.game?.redraw()),
-        onSkip: () => { recordWin({ level: getLevel('tutorial'), stars: 1, seconds: 0, mistakes: 0, hints: 0, players: 1, locks: 0 }); startMatch('archive-1'); },
+        onSkip: () => { recordWin({ level: getLevel('tutorial'), stars: 1, seconds: 0, mistakes: 0, hints: 0, players: 1, locks: 0 }); afterTraining(); },
       });
     } else {
       s.game.update(state);
@@ -321,89 +393,141 @@ function render() {
   else lobby();
 }
 
+/** Training is over: on to whatever the player had chosen. */
+async function afterTraining() {
+  const next = session?.after;
+  await leave(true);
+  if (next) next(); else home();
+}
+
 async function startMatch(levelId, { ad } = {}) {
   if (ad && platform.rewardedAds) await watchAd('midgame');
   if (!session) return;
   const { room, state } = session;
   const level = getLevel(levelId);
   const roster = onlinePlayers(state).slice(0, MAX_PLAYERS).map(([id]) => id);
-  const map = { solved: null, wrong: null, hints: null, notes: null, chat: null, pings: null, echo: null };
+  const map = { ...CLEAN };
   for (const id of Object.keys(state.players || {})) map[`players/${id}/pos`] = null;
   map.meta = { ...state.meta, status: 'playing', levelId, roster, seed: level.fixedSeed || newRoomCode(), startedAt: room.now(), endedAt: null, bonus: null };
   await room.update(map);
 }
 
-// ---- case select ----
+// ---- theme and case select ----
+const accent = (theme) => `--accent:#${theme.accent.toString(16).padStart(6, '0')}`;
+
 function lobby() {
   const s = session;
   const { state, uid, code } = s;
   const list = onlinePlayers(state);
   const hostId = actingHost(state);
   const isHost = hostId === uid;
-  const unknown = !getLevel(state.meta.levelId); // the host has a paid case selected
-  const selected = getLevel(state.meta.levelId) || allLevels()[0];
-  const key = JSON.stringify(['lobby', list.map(([id, p]) => [id, p.name, p.voice, p.muted]), hostId, state.meta.levelId, s.voice.on, s.voice.muted, getLang()]);
+  const { levelId } = state.meta;
+  const selected = levelId ? getLevel(levelId) : null;
+  const unknown = Boolean(levelId) && !selected; // the host has a paid case selected
+  // the host may be back at the themes while a case is still selected; everyone else follows the selected case
+  const line = isHost && s.theme !== undefined ? LINES.find((l) => l.id === s.theme) : selected && themeOf(selected);
+  const key = JSON.stringify(['lobby', list.map(([id, p]) => [id, p.name, p.voice, p.muted]), hostId, levelId, line?.id, state.save, s.voice.on, s.voice.muted, getLang()]);
   if (s.view === key) return;
-  const scroll = app.querySelector('.cases')?.scrollTop || 0;
+  const same = s.shown === `${line?.id}` && app.querySelector('.lobby');
+  const scroll = same ? [app.querySelector('.lobby').scrollTop, app.querySelector('.cases')?.scrollTop || 0] : [0, 0];
   s.view = key;
+  s.shown = `${line?.id}`;
   audio.music('menu');
-  setBackdrop(selected.line.theme);
-  const progress = loadProgress();
-  const stats = loadStats();
-  const enough = s.practice || list.length >= 2;
-  const choose = (id) => s.room.update({ 'meta/levelId': id });
+  const progress = progressOf(s);
+  setBackdrop((line || nextCase(progress).line).theme);
 
   const copy = async () => {
     const link = platform.inviteLink(code);
     try { await navigator.clipboard.writeText(link); toast(t('copied'), 'good'); } catch { toast(link); }
   };
-  const levelRow = (id, name, right, open = true) => h('button', {
-    class: 'case', 'aria-pressed': String((id === selected.id && !unknown) || (id.length === 6 && selected.id.startsWith(id))),
-    disabled: !isHost || !open, title: open ? null : t('locked'),
-    onclick: () => { audio.play('paper'); choose(id.length === 6 ? `${id}-${newRoomCode()}` : id); },
-  }, h('span', null, name), right);
-  const tabs = LINES.map((line) => h('section', { class: 'line', style: `--accent:#${line.theme.accent.toString(16).padStart(6, '0')}` },
-    h('h2', null, T(line.name)), h('p', null, T(line.blurb)),
-    line.levels.map((level) => {
-      const state = isHost ? access(level.id) : 'open';
-      return levelRow(level.id, T(level.name), state === 'open' ? starRow(progress[level.id] || 0) : h('span', { class: 'locked' }, t(state)), state !== 'locked');
-    })));
-  tabs.push(h('section', { class: 'line', style: '--accent:#aeb4e6' }, h('h2', null, t('cold')), h('p', null, t('coldBlurb')),
-    levelRow(dailyId(), t('daily'), starRow(stats.daily[today()] || 0)),
-    [1, 2, 3].map((n) => levelRow(`cold-${n}`, t(`cold${n}`), null))));
-
-  const sealed = isHost && access(selected.id) === 'sealed';
-  const before = sealed ? selected.line.levels[selected.index - 1] : null;
-  const openSealed = async () => {
-    await unseal(selected.id);
-    if (session === s && s.state.meta.status === 'lobby') { s.view = ''; lobby(); }
-  };
-  const best = stats.best[selected.line.id === 'cold' ? 'cold' : selected.id];
-  screen('lobby',
+  const again = () => { s.view = ''; if (session === s) render(); };
+  const ui = { s, list, isHost, selected, progress, enough: s.practice || list.length >= 2, choose: (id) => s.room.update({ 'meta/levelId': id }), go: (theme) => { s.theme = theme; again(); }, again };
+  screen(`lobby ${line ? 'incases' : 'inthemes'}`,
     h('header', { class: 'lobbyhead' },
-      button(t(s.practice ? 'back' : 'leave'), leave, 'quiet backlink'),
-      s.practice ? h('h1', { class: 'title' }, t('chooseLevel')) : h('div', { class: 'roomcode' }, h('span', null, t('room')), h('strong', null, code), button(t('copy'), copy, 'primary'))),
+      line && isHost ? button(`← ${t('themes')}`, () => ui.go(null), 'quiet backlink') : button(t(s.practice ? 'back' : 'leave'), leave, 'quiet backlink'),
+      s.practice ? null : h('div', { class: 'roomcode' }, h('span', null, t('room')), h('strong', null, code), button(t('copy'), copy, 'primary'))),
     s.practice ? null : h('section', { class: 'teamcard' },
       h('b', null, t('players', { n: list.length })),
       h('ul', { class: 'team' }, list.map(([id, p], i) => h('li', null,
         h('span', { class: 'lensdot', style: `background:${PLAYER_COLORS[i % 6]}` }), filterText(p.name),
         id === uid ? ` (${t('you')})` : '', id === hostId ? ` ${t('host')}` : '', p.voice ? (p.muted ? ' 🔇' : ' 🎤') : ''))),
       platform.voice ? button(!s.voice.on ? t('voiceOn') : s.voice.muted ? t('unmute') : t('mute'), toggleVoice) : null,
-      enough ? null : h('p', { class: 'small' }, t('waitFriends'))),
-    h('div', { class: 'desk' },
-      h('div', { class: 'cases' }, isHost ? null : h('p', { class: 'small' }, t('hostPicks')), tabs),
-      unknown && !isHost ? h('aside', { class: 'folder' }, h('p', null, t('steamOnly'))) : h('aside', { class: 'folder' },
-        h('h2', null, T(selected.name)),
-        h('p', null, T(selected.intro)),
-        h('dl', null,
-          h('dt', null, t('limit')), h('dd', null, clock(levelSeconds(selected))),
-          best ? [h('dt', null, t('best')), h('dd', null, clock(best))] : null),
-        sealed ? [
-          h('p', { class: 'small' }, t('sealedNote', { name: T(before.name) })),
-          button(`▶ ${t('unsealAd')}`, openSealed, 'primary big'),
-          button(t('unsealStars'), () => choose(before.id), 'primary big'),
-        ] : isHost ? button(enough ? t('start') : t('needTwo'), () => startMatch(selected.id), 'primary big', { disabled: !enough || !isUnlocked(selected.id, progress) }) : null)));
-  app.querySelector('.cases').scrollTop = scroll;
+      h('p', { class: 'small' }, t(ui.enough ? 'roomSaves' : 'waitFriends'))),
+    unknown && !isHost ? h('p', { class: 'notice' }, t('steamOnly'))
+      : line ? caseList(line, ui)
+        : isHost ? themeGrid(ui) : h('p', { class: 'notice' }, t('hostPicks')));
+  if (same) {
+    app.querySelector('.lobby').scrollTop = scroll[0];
+    const cases = app.querySelector('.cases');
+    if (cases) cases.scrollTop = scroll[1];
+  }
+}
+
+const nextInLine = (line, progress) => nextCase(progress, allLevels().filter((l) => l.line === line));
+
+function themeGrid({ progress, choose, go, selected }) {
+  const stats = loadStats();
+  const daily = getLevel(dailyId());
+  const open = (line) => {
+    audio.play('paper');
+    go(line.id);
+    if (!selected || themeOf(selected) !== line) choose(nextInLine(line, progress).id);
+  };
+  return h('div', { class: 'themes' },
+    h('h1', { class: 'title' }, t('chooseTheme')),
+    h('div', { class: 'prints' }, LINES.map((line) => {
+      const stars = line.levels.reduce((n, l) => n + (progress[l.id] || 0), 0);
+      const done = line.levels.filter((l) => progress[l.id]).length;
+      return h('button', { class: 'print', 'data-theme': line.id, style: accent(line.theme), onclick: () => open(line) },
+        line.picture ? h('img', { src: line.picture, alt: '', width: 640, height: 800, loading: 'lazy' }) : h('i', { class: 'noimg' }),
+        h('b', null, T(line.name)),
+        h('span', null, T(line.blurb)),
+        h('em', null, t('themeDone', { n: done, total: line.levels.length }), h('span', { class: 'stars' }, h('i', { class: 'on' })), `${stars}/${line.levels.length * 3}`));
+    })),
+    h('button', { class: 'entry daily', onclick: () => { audio.play('paper'); go(daily.line.home); choose(daily.id); } },
+      h('b', null, t('daily')), h('span', null, `${T(daily.name)} (${T(themeOf(daily).name)})`), starRow(stats.daily[today()] || 0)));
+}
+
+function caseList(line, { s, isHost, selected, progress, enough, choose, again }) {
+  const stats = loadStats();
+  // the choice may still be on its way to the room
+  const pick = selected && themeOf(selected) === line ? selected : nextInLine(line, progress);
+  const row = (id, name, right, { open = true, n } = {}) => h('button', {
+    class: 'case', 'aria-pressed': String(id === pick.id), disabled: !isHost || !open, title: open ? null : t('locked'),
+    onclick: () => { audio.play('paper'); choose(id); },
+  }, n ? h('i', null, String(n)) : null, h('span', null, name), right);
+  const stories = line.levels.map((level, i) => {
+    const how = isHost ? access(level.id) : 'open';
+    return row(level.id, T(level.name), how === 'open' ? starRow(progress[level.id] || 0) : h('span', { class: 'locked' }, t(how === 'locked' ? 'lockedShort' : how)), { open: how !== 'locked', n: i + 1 });
+  });
+  const random = hasRandomCases(line) ? h('div', { class: 'random' }, h('h3', null, t('cold')), h('p', { class: 'small' }, t('coldBlurb')),
+    h('div', { class: 'row' }, [1, 2, 3].map((n) => h('button', {
+      class: 'case', disabled: !isHost, 'aria-pressed': String(pick.id.startsWith(`cold-${n}`)),
+      onclick: () => { audio.play('paper'); choose(`cold-${n}-${newRoomCode()}-${line.id}`); },
+    }, t(`cold${n}`))))) : null;
+
+  const story = pick.line.id === line.id;
+  const sealed = isHost && story && access(pick.id) === 'sealed';
+  const before = sealed ? line.levels[pick.index - 1] : null;
+  const openSealed = async () => { await unseal(pick.id); if (session === s && s.state.meta.status === 'lobby') again(); };
+  const best = stats.best[pick.line.id === 'cold' ? 'cold' : pick.id];
+  return h('div', { class: 'desk', style: accent(line.theme) },
+    h('div', { class: 'cases' },
+      h('div', { class: 'line' }, h('h1', { class: 'title' }, T(line.name)), h('p', null, T(line.blurb))),
+      isHost ? null : h('p', { class: 'small' }, t('hostPicks')),
+      stories, random),
+    h('aside', { class: 'folder' },
+      h('h2', null, T(pick.name)),
+      h('p', null, T(pick.intro)),
+      h('dl', null,
+        h('dt', null, t('locks')), h('dd', null, String(pick.puzzles.length)),
+        h('dt', null, t('limit')), h('dd', null, clock(levelSeconds(pick))),
+        best ? [h('dt', null, t('best')), h('dd', null, clock(best))] : null),
+      sealed ? [
+        h('p', { class: 'small' }, t('sealedNote', { name: T(before.name) })),
+        button(`▶ ${t('unsealAd')}`, openSealed, 'primary big'),
+        button(t('unsealStars'), () => choose(before.id), 'primary big'),
+      ] : isHost ? button(enough ? t('start') : t('needTwo'), () => startMatch(pick.id), 'primary big', { disabled: !enough || (story && !isUnlocked(pick.id, progress)) }) : null));
 }
 
 // ---- results ----
@@ -417,16 +541,19 @@ function results() {
   if (s.view === key) return;
   s.view = key;
   const mistakes = Object.keys(state.wrong || {}).length;
-  const hints = Object.values(state.hints || {}).reduce((n, x) => n + Object.values(x || {}).filter(Boolean).length, 0);
+  const steps = Object.values(state.hints || {}).map((x) => Object.keys(x || {}).filter((k) => x[k]));
+  const hints = steps.flat().length;
+  const told = steps.flat().includes('3'); // the last step of the help is the answer itself
   const used = (state.meta.endedAt - state.meta.startedAt) / 1000;
   const half = levelSeconds(level) / 2;
-  const stars = won ? 1 + (hints === 0 ? 1 : 0) + (mistakes <= 1 && used <= half ? 1 : 0) : 0;
+  const stars = !won ? 0 : told ? 1 : 1 + (hints === 0 ? 1 : 0) + (mistakes <= 1 && used <= half ? 1 : 0);
   const matchKey = `${state.meta.seed}:${state.meta.startedAt}`;
   if (won && s.won !== matchKey) {
     s.won = matchKey;
     const fresh = recordWin({ level, stars, seconds: Math.round(used), mistakes, hints, players: s.practice ? 1 : state.meta.roster.length, locks: level.puzzles.length });
     setTimeout(() => showAwards(fresh), 1400);
     if (stars === 3) platform.celebrate();
+    if (!s.practice && LINES.includes(level.line) && stars > (progressOf(s)[level.id] || 0)) s.room.update({ [`save/progress/${level.id}`]: stars });
   }
   audio.music('menu');
   audio.play(won ? 'win' : 'lose');
@@ -434,10 +561,12 @@ function results() {
   setBackdrop(level.line.theme);
 
   const tutorial = level.id === 'tutorial';
-  const next = tutorial ? getLevel('archive-1') : level.line.levels[level.line.levels.findIndex((l) => l.id === level.id) + 1];
+  const progress = { ...progressOf(s) };
+  if (won) progress[level.id] = Math.max(stars, progress[level.id] || 0); // the room's copy may still be on its way
+  const next = level.line.levels[level.line.levels.findIndex((l) => l.id === level.id) + 1];
   const daily = level.line.id === 'daily';
   const again = (id) => startMatch(id, { ad: true });
-  const sealed = Boolean(won && next && isHost && access(next.id) === 'sealed');
+  const sealed = Boolean(won && next && isHost && access(next.id, progress) === 'sealed');
   const openNext = async () => { if (await unseal(next.id) && session === s && s.state.meta.status === 'won') startMatch(next.id); };
   const share = async () => {
     const text = t('shareText', { date: level.id.slice(6), stars: '★'.repeat(stars) + '☆'.repeat(3 - stars), time: clock(used) });
@@ -452,28 +581,41 @@ function results() {
     await s.room.update({ 'meta/status': 'playing', 'meta/startedAt': state.meta.startedAt + (now - state.meta.endedAt), 'meta/endedAt': null, 'meta/bonus': (state.meta.bonus || 0) + 300 });
   };
 
-  screen('results', h('section', { class: `folder report ${won ? 'won' : 'lost'}` },
+  if (tutorial) {
+    s.after ??= () => enter({ solo: true });
+    return screen('results', h('section', { class: 'folder report won' },
+      h('h1', { class: 'stamp' }, t('trained')),
+      h('p', { class: 'story' }, T(level.outro)),
+      h('ul', { class: 'learned' }, ['learn1', 'learn2', 'learn3'].map((k) => h('li', null, t(k)))),
+      h('div', { class: 'actions' }, button(t('startReal'), afterTraining, 'primary big'))));
+  }
+  const toLobby = () => {
+    s.theme = won && !next && level.line.id !== 'cold' ? null : undefined;
+    s.room.update({ ...CLEAN, 'meta/status': 'lobby', 'meta/levelId': won && next ? next.id : level.id });
+  };
+
+  return screen('results', h('section', { class: `folder report ${won ? 'won' : 'lost'}` },
     h('p', { class: 'casename' }, T(level.name)),
     h('h1', { class: 'stamp' }, t(won ? 'won' : 'lost')),
-    won && !tutorial ? starRow(stars) : null,
+    won ? starRow(stars) : null,
     h('p', { class: 'story' }, won ? T(level.outro) : t('lostNote')),
-    tutorial ? null : h('dl', null,
+    h('dl', null,
       h('dt', null, t('time')), h('dd', null, clock(used)),
       h('dt', null, t('mistakes')), h('dd', null, String(mistakes)),
       h('dt', null, t('hintsUsed')), h('dd', null, String(hints))),
-    won && stars < 3 && !tutorial ? h('p', { class: 'small' }, t('starRule')) : null,
+    won && stars < 3 ? h('p', { class: 'small' }, t('starRule')) : null,
     h('div', { class: 'actions' }, isHost ? [
       sealed ? [
         h('p', { class: 'small' }, t('sealedNext', { name: T(next.name) })),
         button(`▶ ${t('unsealAd')}`, openNext, 'primary big'),
         button(t('unsealStars'), () => startMatch(level.id), 'primary big'),
-      ] : won && next ? button(t('next'), () => startMatch(next.id, { ad: !tutorial }), 'primary big') : null,
+      ] : won && next ? button(t('next'), () => startMatch(next.id, { ad: true }), 'primary big') : null,
       won && daily ? button(t('shareDaily'), share, 'primary big') : null,
-      won && level.line.id === 'cold' ? button(t('another'), () => again(`cold-${level.id[5]}-${newRoomCode()}`), 'primary big') : null,
+      won && level.line.id === 'cold' ? button(t('another'), () => again(`cold-${level.id[5]}-${newRoomCode()}-${level.line.home}`), 'primary big') : null,
       !won ? button(t('retry'), () => again(level.id), 'primary big') : null,
       !won && s.practice && platform.rewardedAds ? button(`▶ ${t('moreTime')}`, moreTime, 'primary big') : null,
-      won && !tutorial && !sealed ? button(t('again'), () => again(level.id)) : null,
-      button(t('toLobby'), () => s.room.update({ 'meta/status': 'lobby', 'meta/levelId': won && next ? next.id : daily ? nextCase().id : level.id })),
+      won && !sealed ? button(t('again'), () => again(level.id)) : null,
+      button(t('toLobby'), toLobby),
     ] : h('p', { class: 'small' }, t('waitHost')),
     button(s.practice ? t('home') : t('leave'), leave, 'quiet'))));
 }
@@ -501,7 +643,7 @@ async function boot() {
   home();
   if (platform.portal && invited) enter({ nick: await guest(), code: invited });
   else if (platform.instantMultiplayer) enter({ nick: await guest(), create: true });
-  else if (invited) friends(invited);
+  else if (invited) begin(() => friends(invited));
   platform.loaded();
   refreshIfOutdated();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfOutdated(); });

@@ -1,4 +1,4 @@
-// Builds the rooms and their set dressing. Three kits (archive, noir, station), recoloured by each story's theme.
+// Builds the rooms and their set dressing. Four kits (archive, noir, station, mine), recoloured by each story's theme.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as tex from './textures.js';
@@ -92,14 +92,15 @@ export function buildScenery(scene, theme, rooms) {
   const std = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0, ...extra });
   const white = 0xffffff;
   const station = theme.kit === 'station';
+  const mine = theme.kit === 'mine';
 
-  const floorCanvas = station ? tex.metalFloor(theme.floor) : theme.kit === 'noir' ? tex.checker(theme.floor, shade(theme.floor, 0.4)) : tex.planks(theme.floor);
-  const wallCanvas = station ? tex.panels(theme.wall) : theme.kit === 'noir' ? tex.wallpaper(theme.wall, theme.motif) : tex.plaster(theme.wall);
+  const floorCanvas = station ? tex.metalFloor(theme.floor) : theme.kit === 'noir' ? tex.checker(theme.floor, shade(theme.floor, 0.4)) : mine ? tex.dirt(theme.floor) : tex.planks(theme.floor);
+  const wallCanvas = station ? tex.panels(theme.wall) : theme.kit === 'noir' ? tex.wallpaper(theme.wall, theme.motif) : mine ? tex.rockWall(theme.wall, theme.accent) : tex.plaster(theme.wall);
   const woodCanvas = tex.planks(theme.trim);
 
-  const floorMat = std(white, { map: tex.texture(floorCanvas, 3, 3), bumpMap: tex.texture(floorCanvas, 3, 3, false), bumpScale: 0.6, roughness: station ? 0.5 : theme.kit === 'noir' ? 0.28 : 0.55, metalness: station ? 0.55 : 0 });
+  const floorMat = std(white, { map: tex.texture(floorCanvas, 3, 3), bumpMap: tex.texture(floorCanvas, 3, 3, false), bumpScale: mine ? 2.2 : 0.6, roughness: station ? 0.5 : theme.kit === 'noir' ? 0.28 : mine ? 0.95 : 0.55, metalness: station ? 0.55 : 0 });
   const wallScale = theme.kit === 'noir' ? [7, 2.6] : station ? [4, 1.45] : [3, 1.1];
-  const wallMat = std(white, { map: tex.texture(wallCanvas, ...wallScale), bumpMap: tex.texture(wallCanvas, ...wallScale, false), bumpScale: station ? 1.4 : 0.5, metalness: station ? 0.45 : 0, roughness: station ? 0.55 : 0.9 });
+  const wallMat = std(white, { map: tex.texture(wallCanvas, ...wallScale), bumpMap: tex.texture(wallCanvas, ...wallScale, false), bumpScale: station ? 1.4 : mine ? 4 : 0.5, metalness: station ? 0.45 : 0, roughness: station ? 0.55 : 0.9 });
   const endWallMat = std(white, { map: tex.texture(wallCanvas, wallScale[0] * 0.38, wallScale[1]), metalness: station ? 0.45 : 0, roughness: station ? 0.55 : 0.9 });
   const ceilMat = std(shade(theme.wall, 0.45), { roughness: 0.95 });
   const woodMat = std(white, { map: tex.texture(woodCanvas), roughness: 0.5 });
@@ -324,6 +325,73 @@ export function buildScenery(scene, theme, rooms) {
     }
   }
 
+  // ---- mine ----
+  const oreMats = [0x3461c4, 0xf0bd2e, 0xc9743e, 0x8f98a6].map((c) => std(c, { roughness: 0.35, metalness: 0.45 }));
+  const lumpGeo = new THREE.DodecahedronGeometry(1, 0);
+  function lump(parent, r, material, x, y, z) {
+    const m = new THREE.Mesh(lumpGeo, material);
+    m.scale.set(r, r * (0.75 + rng.next() * 0.3), r * (0.8 + rng.next() * 0.3));
+    m.rotation.set(rng.next() * 3, rng.next() * 3, 0);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    parent.add(m);
+  }
+  function rails(parent) {
+    for (let k = -9; k <= 9; k++) box(parent, 1.3, 0.05, 0.2, woodMat, 0, 0.02, k * 0.52, false);
+    for (const x of [-0.42, 0.42]) box(parent, 0.07, 0.09, ROOM, brassMat, x, 0.09, 0, false);
+  }
+  function oreCart(parent, side, z, material) {
+    const g = facing(parent, side, z);
+    const iron = std(0x4a4f5c, { roughness: 0.5, metalness: 0.7 });
+    box(g, 0.9, 0.12, 1.2, darkMat, 0.62, 0.32, 0);
+    for (const [w, h, d, x, y, dz] of [[0.06, 0.62, 1.4, 0.16, 0.7, 0], [0.06, 0.62, 1.4, 1.08, 0.7, 0], [0.92, 0.62, 0.06, 0.62, 0.7, -0.68], [0.92, 0.62, 0.06, 0.62, 0.7, 0.68]]) box(g, w, h, d, iron, x, y, dz);
+    for (const x of [0.16, 1.08]) box(g, 0.1, 0.06, 1.5, trimMat, x, 1.02, 0);
+    for (const dz of [-0.42, 0.42]) for (const x of [0.2, 1.04]) { const w = tube(g, 0.2, 0.08, darkMat, x, 0.2, dz); w.rotation.z = Math.PI / 2; }
+    for (let k = 0; k < 15; k++) lump(g, 0.15 + rng.next() * 0.1, k % 3 ? material : darkMat, 0.3 + rng.next() * 0.62, 0.92 + rng.next() * 0.22, (rng.next() - 0.5) * 1.1);
+  }
+  function crystals(parent, side, z, color, scale = 1) {
+    const g = facing(parent, side, z);
+    const m = std(color, { roughness: 0.12, metalness: 0.1, emissive: color, emissiveIntensity: 0.75 });
+    const shard = new THREE.CylinderGeometry(0.02, 0.13, 1, 6);
+    for (let k = 0; k < 9; k++) {
+      const p = new THREE.Mesh(shard, m);
+      const tall = (0.35 + rng.next() * 0.75) * scale;
+      const a = (k / 9) * Math.PI - Math.PI / 2;
+      const lean = 0.2 + rng.next() * 0.5;
+      p.scale.set(scale, tall, scale);
+      p.position.set(0.25 + Math.cos(a) * 0.24 * scale, tall / 2 - 0.05, Math.sin(a) * 0.45 * scale);
+      p.rotation.set(Math.sin(a) * lean, 0, -Math.cos(a) * lean);
+      p.castShadow = true;
+      g.add(p);
+    }
+    for (let k = 0; k < 5; k++) lump(g, 0.12 + rng.next() * 0.16, wallMat, 0.2 + rng.next() * 0.4, 0.08, (rng.next() - 0.5) * 1.5 * scale);
+  }
+  function timber(parent, z) {
+    for (const s of [-1, 1]) {
+      box(parent, 0.3, HEIGHT, 0.32, woodMat, s * (HALF - 0.17), HEIGHT / 2, z);
+      const brace = box(parent, 0.2, 1.3, 0.22, woodMat, s * (HALF - 0.66), HEIGHT - 0.6, z, false);
+      brace.rotation.z = s * -0.85;
+      // lantern on a hook
+      box(parent, 0.3, 0.03, 0.03, darkMat, s * (HALF - 0.44), 2.42, z, false);
+      tube(parent, 0.1, 0.05, darkMat, s * (HALF - 0.56), 2.32, z, false);
+      tube(parent, 0.07, 0.2, lampMat, s * (HALF - 0.56), 2.2, z, false);
+      tube(parent, 0.1, 0.04, darkMat, s * (HALF - 0.56), 2.09, z, false);
+    }
+  }
+  function barrels(parent, side, z) {
+    const g = facing(parent, side, z);
+    for (const [x, dz, h] of [[0.42, -0.3, 0.9], [0.46, 0.38, 0.9], [0.95, 0.05, 0.7]]) {
+      tube(g, 0.3, h, woodMat, x, h / 2, dz);
+      for (const y of [0.2, h - 0.16]) tube(g, 0.315, 0.06, darkMat, x, y, dz, false);
+    }
+    // a pickaxe leaning on them
+    const handle = box(g, 0.05, 1.25, 0.05, woodMat, 1.2, 0.6, -0.42);
+    handle.rotation.set(0.3, 0, 0.25);
+    const head = box(g, 0.05, 0.07, 0.72, brassMat, 1.05, 1.16, -0.22);
+    head.rotation.set(0.3, 0, 0.25);
+  }
+
   const doors = [];
   const groups = [];
   const overhead = []; // hidden in the 2D view
@@ -379,12 +447,14 @@ export function buildScenery(scene, theme, rooms) {
       if (station) {
         box(g, 0.05, 0.06, ROOM, lampMat, s * (HALF - 0.03), 1.02, 0, false);
         for (const z of [-4.75, 0.9, 4.75]) box(g, 0.24, HEIGHT, 0.34, trimMat, s * (HALF - 0.1), HEIGHT / 2, z);
+      } else if (mine) {
+        for (let k = 0; k < 14; k++) lump(g, 0.08 + rng.next() * 0.2, wallMat, s * (HALF - 0.05 - rng.next() * 0.2), 0.05, (rng.next() - 0.5) * 9.4);
       } else {
         box(g, 0.06, 1.0, ROOM, woodMat, s * (HALF - 0.03), 0.5, 0, false);
         box(g, 0.12, 0.07, ROOM, trimMat, s * (HALF - 0.05), 1.03, 0, false);
         box(g, 0.14, 0.14, ROOM, trimMat, s * (HALF - 0.06), HEIGHT - 0.07, 0, false);
       }
-      box(g, 0.1, 0.16, ROOM, trimMat, s * (HALF - 0.05), 0.08, 0, false);
+      if (!mine) box(g, 0.1, 0.16, ROOM, trimMat, s * (HALF - 0.05), 0.08, 0, false);
     }
 
     // ceiling lamp, its cone of light, and beams
@@ -426,6 +496,14 @@ export function buildScenery(scene, theme, rooms) {
       picture(g, 1, -2.7, 0.8);
       plant(g, 1, 4.1);
       plant(g, -1, -4.2);
+    } else if (mine) {
+      rails(g);
+      timber(g, -3.2);
+      timber(g, 3.2);
+      oreCart(g, i % 2 ? 1 : -1, -0.2, oreMats[i % 4]);
+      crystals(g, i % 2 ? -1 : 1, -0.2, theme.crystal, 1.15);
+      crystals(g, i % 2 ? 1 : -1, -4.2, theme.accent, 0.8);
+      barrels(g, i % 2 ? -1 : 1, 4.1);
     } else {
       shelf(g, -1, -0.2);
       shelf(g, 1, -0.2);
@@ -435,7 +513,7 @@ export function buildScenery(scene, theme, rooms) {
       picture(g, 1, -2.6, 0.9);
       if (theme.window !== 'none') windowPane(g, -1, 3.6);
     }
-    if (!station) {
+    if (!station && !mine) {
       const mat = std(white, { map: tex.texture(tex.rug(theme.rug ?? shade(theme.accent, 0.45), shade(theme.accent, 0.62), 0x9c8a62)), roughness: 1 });
       plane(g, 3.6, 3.6, mat, 0, 0.012, 0.6, -Math.PI / 2);
     }

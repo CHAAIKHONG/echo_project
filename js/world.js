@@ -84,6 +84,18 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
         set.box(head, 0.52, 0.38, 0.02, tint, 0, 0.01, 0.215, false);
         group.add(head);
         set.box(group, 0.46, 0.03, 0.18, trimMat, turn * 0.12, 0.855, 0.27);
+      } else if (o.look === 'crate') {
+        set.box(group, 0.86, 0.74, 0.76, woodMat, 0, 0.39, 0);
+        for (const y of [0.1, 0.68]) set.box(group, 0.9, 0.09, 0.8, darkMat, 0, y, 0, false);
+        for (const lx of [-0.42, 0.42]) set.box(group, 0.08, 0.74, 0.8, darkMat, lx, 0.39, 0, false);
+        const sheetMat = std(0xffffff, { map: tex.texture(tex.page(o.id)), roughness: 0.95 });
+        const sheet = set.box(group, 0.32, 0.01, 0.42, sheetMat, turn * 0.12, 0.775, 0.06, false);
+        sheet.rotation.y = turn * 0.4;
+        // a miner's lantern in the colour of the lens
+        set.tube(group, 0.1, 0.04, darkMat, -turn * 0.24, 0.79, -0.14);
+        set.tube(group, 0.072, 0.2, tint, -turn * 0.24, 0.91, -0.14, false);
+        set.tube(group, 0.1, 0.04, darkMat, -turn * 0.24, 1.03, -0.14);
+        set.tube(group, 0.012, 0.14, brassMat, -turn * 0.24, 1.1, -0.14, false);
       } else if (o.look === 'case') {
         set.box(group, 0.62, 0.86, 0.62, woodMat, 0, 0.43, 0);
         set.box(group, 0.72, 0.05, 0.72, brassMat, 0, 0.88, 0);
@@ -341,7 +353,8 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     }
     // furniture along the side walls and in the corners
     const dz = z - centreZ(Math.max(0, Math.min(rooms - 1, Math.round(-z / ROOM))));
-    if (theme.kit !== 'station' && Math.abs(x) > HALF - 0.75 && dz > -1.4 && dz < 1) return false;
+    const deep = theme.kit === 'mine' ? 1.5 : 0.75; // ore carts stand further out than bookcases
+    if (theme.kit !== 'station' && Math.abs(x) > HALF - deep && dz > (deep > 1 ? -1.1 : -1.4) && dz < (deep > 1 ? 0.75 : 1)) return false;
     return !items.some((o) => o.kind === 'doc' && Math.abs(o.group.position.x - x) < 0.72 && Math.abs(o.group.position.z - z) < 0.62);
   }
 
@@ -486,6 +499,7 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
   frame = requestAnimationFrame(tick);
 
   const api = {
+    scene, // for tools/photos.mjs
     setMode,
     /** 'on' while the mouse turns the view, 'off' when a click would start that, null when it does not apply. */
     get looking() { return looking() ? 'on' : wantsLook() ? 'off' : null; },
