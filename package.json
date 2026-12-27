@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/puzzles.test.js",
+    "test": "node --test tests/puzzles.test.js tests/stats.test.js",
     "start": "node tools/build.mjs web && node tests/serve.js dist/web",
     "build": "node tools/build.mjs web",
     "build:crazygames": "node tools/build.mjs crazygames",

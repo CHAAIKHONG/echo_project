@@ -17,6 +17,7 @@ import { filterText } from './filter.js';
 import { savedRooms, rememberRoom, forgetRoom, CLEAN } from './rooms.js';
 import { getSettings, saveSettings, loadProgress, loadStats, loadUnsealed, saveUnsealed, recordWin, streak, AWARDS } from './store.js';
 import { STEAM_URL, PRIVACY_URL } from './links.js';
+import { startStats, stopStats, count, countOnce, caseKey } from './stats.js';
 /* global BUILD */
 
 const app = document.getElementById('app');
@@ -68,7 +69,10 @@ async function watchAd(type) {
   const cover = h('div', { class: 'overlay adwait' }, h('p', { class: 'notice' }, t('adLoading')));
   document.body.append(cover);
   try {
-    return await platform.ad(type, { onStart: () => audio.setAd(true), onEnd: () => audio.setAd(false) });
+    if (type === 'rewarded') count('ad_ask');
+    const seen = await platform.ad(type, { onStart: () => audio.setAd(true), onEnd: () => audio.setAd(false) });
+    if (seen && type === 'rewarded') count('ad_done');
+    return seen;
   } finally {
     cover.remove();
   }
@@ -215,7 +219,8 @@ function openSettings(redraw) {
       slider(t('setSfx'), 'sfx', 0, 1),
       slider(t('setLook'), 'sensitivity', 0.4, 2),
       pick(t('setQuality'), s.quality, [['auto', t('qAuto')], ['low', t('qLow')], ['medium', t('qMedium')], ['high', t('qHigh')]], (v) => apply({ quality: v })),
-      pick(t('setCalm'), s.calm, [[false, t('off')], [true, t('on')]], (v) => apply({ calm: v })))));
+      pick(t('setCalm'), s.calm, [[false, t('off')], [true, t('on')]], (v) => apply({ calm: v })),
+      platform.portal || platform.desktop ? null : pick(t('setStats'), s.stats, [[true, t('on')], [false, t('off')]], (v) => { apply({ stats: v }); if (v) countPlayers(); else stopStats(); }))));
   document.body.append(box);
   window.addEventListener('keydown', esc, true);
   session?.game?.setPaused(true);
@@ -268,6 +273,7 @@ async function enter({ nick, create, code, solo, start, restore, after }) {
         state = await room.get();
       } while (state);
       await room.update({ meta: newMeta(room, uid), ...(solo ? {} : { save: { startedAt: room.now() } }) });
+      if (!solo) count('room_new');
     } else {
       room = net.room(code);
       state = await room.get();
@@ -284,6 +290,7 @@ async function enter({ nick, create, code, solo, start, restore, after }) {
       const rejoin = Boolean(state.players?.[uid]);
       if (state.meta.status === 'playing' && !Array.from(state.meta.roster || []).includes(uid)) return void toast(t('inGame'), 'bad');
       if (!rejoin && onlinePlayers(state).length >= MAX_PLAYERS) return void toast(t('roomFull'), 'bad');
+      count(restore ? 'room_back' : 'room_join');
     }
     const joinedAt = state?.players?.[uid]?.joinedAt || room.now();
     await room.update({ [`players/${uid}/name`]: nick || 'Agent', [`players/${uid}/joinedAt`]: joinedAt, [`players/${uid}/online`]: true, [`players/${uid}/left`]: null, [`players/${uid}/voice`]: null, [`players/${uid}/muted`]: null });
@@ -372,6 +379,7 @@ function render() {
     const matchKey = `play:${state.meta.seed}:${state.meta.startedAt}`;
     if (s.view !== matchKey) {
       s.view = matchKey;
+      countOnce(state.meta.levelId === 'tutorial' ? 'tutorial' : 'play');
       s.game?.dispose();
       setBackdrop(null);
       platform.enterRoom(s.code, false);
@@ -379,7 +387,7 @@ function render() {
         room: s.room, uid: s.uid, practice: s.practice, voice: s.voice, state,
         actingHost: () => actingHost(session.state), onVoice: toggleVoice, onLeave: leave,
         onAwards: showAwards, onSettings: () => openSettings(() => s.game?.redraw()),
-        onSkip: () => { recordWin({ level: getLevel('tutorial'), stars: 1, seconds: 0, mistakes: 0, hints: 0, players: 1, locks: 0 }); afterTraining(); },
+        onSkip: () => { countOnce('trained'); recordWin({ level: getLevel('tutorial'), stars: 1, seconds: 0, mistakes: 0, hints: 0, players: 1, locks: 0 }); afterTraining(); },
       });
     } else {
       s.game.update(state);
@@ -410,6 +418,8 @@ async function startMatch(levelId, { ad } = {}) {
   for (const id of Object.keys(state.players || {})) map[`players/${id}/pos`] = null;
   map.meta = { ...state.meta, status: 'playing', levelId, roster, seed: level.fixedSeed || newRoomCode(), startedAt: room.now(), endedAt: null, bonus: null };
   await room.update(map);
+  count(`play_${caseKey(level)}`);
+  if (levelId !== 'tutorial') count(`team_${roster.length}`);
 }
 
 // ---- theme and case select ----
@@ -555,6 +565,14 @@ function results() {
     if (stars === 3) platform.celebrate();
     if (!s.practice && LINES.includes(level.line) && stars > (progressOf(s)[level.id] || 0)) s.room.update({ [`save/progress/${level.id}`]: stars });
   }
+  if (won) countOnce(level.id === 'tutorial' ? 'trained' : 'win');
+  if (isHost && s.counted !== `${matchKey}:${won}`) { // one count per team
+    s.counted = `${matchKey}:${won}`;
+    const name = caseKey(level);
+    count(`${won ? 'win' : 'lose'}_${name}`);
+    count(`hint_${name}`, hints);
+    if (won) { count(`secs_${name}`, used); count(`stars_${name}`, stars); }
+  }
   audio.music('menu');
   audio.play(won ? 'win' : 'lose');
   if (won) setTimeout(() => audio.play('stamp'), 350);
@@ -633,9 +651,12 @@ async function refreshIfOutdated() {
   } catch { /* offline: keep playing the version we have */ }
 }
 
+const countPlayers = () => startStats({ on: getSettings().stats, touch: platform.touch, lang: getLang() });
+
 async function boot() {
   await initPlatform();
   initLang();
+  countPlayers();
   if (platform.touch) document.documentElement.classList.add('touch');
   const guest = async () => platform.storage.get('echo-name') || (await platform.username())?.slice(0, 14) || `Agent${100 + Math.floor(Math.random() * 900)}`;
   const invited = String(platform.invitedRoom()).toUpperCase();

@@ -31,8 +31,9 @@ export async function build({ platform = 'web', ads = false, debug = false, entr
   const woff = await font(fontSources);
   const sources = await Promise.all((await readdir(join(root, 'js'))).map((f) => readFile(join(root, 'js', f))));
   const id = debug ? 'test' : hash(Buffer.concat([...sources, Buffer.from(css), await readFile(entry)]));
+  const dashboard = platform === 'web'; // the owner's page, only on the owner's site
   const result = await esbuild({
-    entryPoints: { app: entry },
+    entryPoints: { app: entry, ...(dashboard ? { admin: join(root, 'js/admin.js') } : {}) },
     bundle: true,
     splitting: true,
     format: 'esm',
@@ -46,14 +47,19 @@ export async function build({ platform = 'web', ads = false, debug = false, entr
     nodePaths: [join(root, 'node_modules')],
     define: { PLATFORM: JSON.stringify(platform), ADS: String(ads), BUILD: JSON.stringify(id) },
   });
-  const js = Object.entries(result.metafile.outputs).find(([, o]) => o.entryPoint)[0].split(/[\\/]/).pop();
+  const script = (name) => Object.keys(result.metafile.outputs).map((f) => f.split(/[\\/]/).pop()).find((f) => f.startsWith(`${name}-`) && f.endsWith('.js'));
   const fontName = `bureau-${hash(woff)}.woff2`;
   await writeFile(join(out, 'fonts', fontName), woff);
-  const styled = css.replace('../fonts/bureau.woff2', `../fonts/${fontName}`);
-  const cssName = `style-${hash(styled)}.css`;
-  await writeFile(join(out, 'assets', cssName), styled);
+  const style = async (name, text) => {
+    const styled = text.replace('../fonts/bureau.woff2', `../fonts/${fontName}`);
+    const file = `${name}-${hash(styled)}.css`;
+    await writeFile(join(out, 'assets', file), styled);
+    return file;
+  };
+  const fill = async (page, cssFile, jsFile) => (await readFile(join(root, page), 'utf8')).replace('%CSS%', `assets/${cssFile}`).replace('%JS%', `assets/${jsFile}`);
   const head = platform === 'crazygames' ? '<script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>' : '';
-  const page = (await readFile(join(root, 'index.html'), 'utf8')).replace('%CSS%', `assets/${cssName}`).replace('%JS%', `assets/${js}`).replace('<!--HEAD-->', head);
+  const page = (await fill('index.html', await style('style', css), script('app'))).replace('<!--HEAD-->', head);
+  if (dashboard) await writeFile(join(out, 'admin.html'), await fill('admin.html', await style('admin', await readFile(join(root, 'css/admin.css'), 'utf8')), script('admin')));
   await writeFile(join(out, 'index.html'), html(page));
   await writeFile(join(out, 'version.json'), JSON.stringify({ build: id }));
   await cp(join(root, 'icon.svg'), join(out, 'icon.svg'));

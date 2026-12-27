@@ -139,6 +139,7 @@ const S = {
   qHigh: ['高', 'High'],
   on: ['开', 'On'],
   off: ['关', 'Off'],
+  setStats: ['匿名统计（只数次数，不记是谁）', 'Anonymous totals (never who you are)'],
   setCalm: ['减少晃动', 'Reduce motion'],
   privacy: ['隐私说明', 'Privacy'],
   tut1: ['先走几步，看看四周。', 'Take a few steps and look around.'],

@@ -5,6 +5,22 @@
         ".read": "auth != null && $code.length === 5",
         ".write": "auth != null && $code.length === 5"
       }
+    },
+    "stats": {
+      ".read": "auth != null && auth.uid === 'OWNER_UID'",
+      ".write": "auth != null && auth.uid === 'OWNER_UID'",
+      "days": {
+        "$day": {
+          "$metric": {
+            ".write": "$day.matches(/^20[0-9][0-9]-[01][0-9]-[0-3][0-9]$/) && $metric.length < 48 && $metric.matches(/^(visits|people|fresh|back1|back7|time|err|(once|dev|lang|src|zone|hour|team|room|ad|play|win|lose|secs|stars|hint)_[A-Za-z0-9_-]+)$/) && newData.isNumber() && newData.val() > (data.exists() ? data.val() : 0) && newData.val() <= (data.exists() ? data.val() : 0) + 3600"
+          }
+        }
+      },
+      "live": {
+        "$slot": {
+          ".write": "$slot.length === 7 && $slot.matches(/^[0-9]+$/) && newData.isNumber() && newData.val() === (data.exists() ? data.val() : 0) + 1"
+        }
+      }
     }
   }
 }

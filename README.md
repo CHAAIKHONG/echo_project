@@ -21,7 +21,7 @@
 ```
 npm install
 npm start               # 打包并在 http://localhost:8173 打开
-npm test                # 每个案子在 2–6 人时都可解、答案唯一
+npm test                # 每个案子在 2–6 人时都可解、答案唯一；统计的名字都符合数据库规则
 npm run e2e             # 用真的 Chrome 通关每个案子
 npm run e2e:online      # 两个浏览器经过 Firebase 一起通关
 npm run e2e:portal      # CrazyGames 版本，用模拟的 SDK
@@ -40,6 +40,12 @@ npm run build:crazygames
 ## 联机设置（Firebase）
 
 `js/firebase-config.js` 放 Firebase 网页设置，`database.rules.json` 放到 Realtime Database 的 Rules，并启用 Anonymous 登录。设成 `null` 就只剩单人和本机测试。
+
+## 后台
+
+`admin.html` 是站长的后台：访客、开局、每一关的过关率、从哪里来、几点最多人。打开它，照着页面上的步骤开启邮箱登录，再把它给你的规则贴到 Realtime Database 的 Rules。`database.rules.json` 里的 `OWNER_UID` 就是站长账号的编号，换掉以前没有人能看数据。
+
+`js/stats.js` 只送匿名的总数，玩家可以在设置里关掉。`admin.html?demo=1` 用示范数据看样子。
 
 ## 广告（可选）
 
