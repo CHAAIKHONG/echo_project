@@ -17,6 +17,7 @@ import { filterText } from './filter.js';
 import { savedRooms, rememberRoom, forgetRoom, CLEAN } from './rooms.js';
 import { getSettings, saveSettings, loadProgress, loadStats, loadUnsealed, saveUnsealed, recordWin, streak, AWARDS } from './store.js';
 import { STEAM_URL, PRIVACY_URL } from './links.js';
+import { moveHouse } from './move.js';
 import { startStats, stopStats, count, countOnce, caseKey } from './stats.js';
 /* global BUILD */
 
@@ -114,11 +115,12 @@ function home() {
       h('div', { class: 'row small-entries' },
         button(t('training'), () => startSolo('tutorial'), 'quiet'),
         button(t('archive'), archive, 'quiet'),
+        platform.portal || platform.desktop ? null : h('a', { class: 'quiet', href: getLang() === 'zh' ? 'guide-zh.html' : 'guide.html' }, t('guide')),
         button(t('settings'), () => openSettings(home), 'quiet'),
         button(getLang() === 'zh' ? 'English' : '中文', () => { setLang(getLang() === 'zh' ? 'en' : 'zh'); home(); }, 'quiet'),
         platform.desktop ? button(t('quit'), () => window.close(), 'quiet') : null,
         STEAM_URL && !platform.desktop && !platform.portal ? h('a', { class: 'quiet', href: STEAM_URL, target: '_blank', rel: 'noopener' }, 'Steam') : null,
-        h('a', { class: 'quiet', href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, t('privacy')))));
+        platform.privacyLink ? button(t('privacy'), platform.privacyLink, 'quiet') : h('a', { class: 'quiet', href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, t('privacy')))));
 }
 
 const starCount = (progress) => Object.values(progress).reduce((n, x) => n + x, 0);
@@ -447,6 +449,10 @@ function lobby() {
   setBackdrop((line || nextCase(progress).line).theme);
 
   const copy = async () => {
+    if (platform.canInvite) {
+      if (!await platform.invite(code, t('inviteText'))) toast(t('inviteCode', { code }));
+      return;
+    }
     const link = platform.inviteLink(code);
     try { await navigator.clipboard.writeText(link); toast(t('copied'), 'good'); } catch { toast(link); }
   };
@@ -455,7 +461,7 @@ function lobby() {
   screen(`lobby ${line ? 'incases' : 'inthemes'}`,
     h('header', { class: 'lobbyhead' },
       line && isHost ? button(`← ${t('themes')}`, () => ui.go(null), 'quiet backlink') : button(t(s.practice ? 'back' : 'leave'), leave, 'quiet backlink'),
-      s.practice ? null : h('div', { class: 'roomcode' }, h('span', null, t('room')), h('strong', null, code), button(t('copy'), copy, 'primary'))),
+      s.practice ? null : h('div', { class: 'roomcode' }, h('span', null, t('room')), h('strong', null, code), button(t(platform.canInvite ? 'inviteFriends' : 'copy'), copy, 'primary'))),
     s.practice ? null : h('section', { class: 'teamcard' },
       h('b', null, t('players', { n: list.length })),
       h('ul', { class: 'team' }, list.map(([id, p], i) => h('li', null,
@@ -654,6 +660,7 @@ async function refreshIfOutdated() {
 const countPlayers = () => startStats({ on: getSettings().stats, touch: platform.touch, lang: getLang() });
 
 async function boot() {
+  if (moveHouse()) return;
   await initPlatform();
   initLang();
   countPlayers();

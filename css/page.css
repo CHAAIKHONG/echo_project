@@ -1,0 +1,29 @@
+/* Reading pages: guide and privacy, on the bureau's ledger paper. */
+@font-face { font-family: "Bureau"; src: url("../fonts/bureau.woff2") format("woff2"); font-display: swap; }
+:root { --ink: #1f2247; --soft: #4b5078; --ledger: #dbe5d5; --sheet: #f7faf4; --rule: #cbd7c5; --carbon: #1d2046; --display: "Bureau", "Arial Narrow", "PingFang SC", "Microsoft YaHei", sans-serif; --body: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ledger); color: var(--ink); font: 400 17px/1.65 var(--body); }
+header { background: var(--carbon); }
+header div, main, footer { max-width: 900px; margin: 0 auto; padding-inline: 24px; }
+header div { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; padding-block: 12px; }
+header a { color: #c9cde8; text-underline-offset: 4px; }
+header .name { font: 400 28px/1.1 var(--display); color: #edf1ea; text-decoration: none; text-shadow: -2px 0 0 #ff5a4a, 2px 0 0 #22b8cf; margin-right: auto; }
+main { background: var(--sheet); padding-block: 34px 48px; }
+h1 { font: 400 clamp(36px, 7vw, 54px)/1.05 var(--display); margin: 0 0 16px; text-wrap: balance; }
+h2 { font: 400 32px/1.1 var(--display); margin: 52px 0 10px; }
+h3 { font-size: 19px; margin: 24px 0 2px; }
+p, ul, ol, dl { max-width: 68ch; margin: 0 0 14px; }
+li { margin-bottom: 6px; }
+a { color: #2f3a9c; text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid #f4b92f; outline-offset: 2px; }
+.lead { font-size: 20px; }
+.play { display: inline-block; background: var(--carbon); color: #edf1ea; font-weight: 700; padding: 13px 26px; border-radius: 4px; text-decoration: none; }
+.play:hover { box-shadow: -4px 0 0 #ff5a4a, 4px 0 0 #22b8cf; }
+.theme { display: grid; grid-template-columns: 220px 1fr; gap: 0 28px; border-top: 1px solid var(--rule); margin-top: 44px; padding-top: 28px; }
+.theme h2 { margin-top: 0; }
+.theme img { width: 100%; height: auto; border: 8px solid #fff; outline: 1px solid var(--rule); }
+.theme dl { margin: 0; }
+dt { font-weight: 700; margin-top: 12px; }
+dd { margin: 0; color: var(--soft); }
+footer { padding-block: 22px 40px; color: var(--soft); font-size: 15px; }
+@media (max-width: 640px) { body { font-size: 16px; } header div, main, footer { padding-inline: 16px; } .theme { grid-template-columns: 1fr; gap: 16px; } .theme img { max-width: 240px; } }

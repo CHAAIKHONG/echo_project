@@ -4,6 +4,9 @@
 // A room handle: watch(cb), get(), update({path: value}), push(path, value), present(), now(),
 // leave(what): 'room' deletes the whole room, 'player' removes you, 'offline' keeps your seat for a rejoin
 
+import { NAME } from './platform.js';
+import { local, tab } from './storage.js';
+
 const randomId = () => Math.random().toString(36).slice(2, 10);
 
 function setPath(root, path, value) {
@@ -18,14 +21,14 @@ function setPath(root, path, value) {
 }
 
 export function localBackend() {
-  let uid = sessionStorage.getItem('echo-uid');
-  if (!uid) sessionStorage.setItem('echo-uid', (uid = 'p' + randomId()));
+  let uid = tab.get('echo-uid');
+  if (!uid) tab.set('echo-uid', (uid = 'p' + randomId()));
   const channel = new BroadcastChannel('echo-rooms');
   // solo games left behind by closed tabs; rooms shared with friends are saves and stay
-  for (const key of Object.keys(localStorage)) {
+  for (const key of local.keys()) {
     if (!key.startsWith('echo-room-')) continue;
-    const room = JSON.parse(localStorage.getItem(key));
-    if (!room?.save && Date.now() - (room?.meta?.createdAt || 0) > 864e5) localStorage.removeItem(key);
+    const room = JSON.parse(local.get(key));
+    if (!room?.save && Date.now() - (room?.meta?.createdAt || 0) > 864e5) local.remove(key);
   }
 
   return {
@@ -33,14 +36,14 @@ export function localBackend() {
     uid,
     room(code) {
       const key = 'echo-room-' + code;
-      const read = () => JSON.parse(localStorage.getItem(key) || 'null');
+      const read = () => JSON.parse(local.get(key) || 'null');
       let listener = null;
       const emit = () => listener && listener(read());
       const onMessage = (e) => e.data === code && emit();
       const write = (mutate) => {
         const state = read() || {};
         mutate(state);
-        localStorage.setItem(key, JSON.stringify(state));
+        local.set(key, JSON.stringify(state));
         channel.postMessage(code);
         queueMicrotask(emit);
       };
@@ -66,7 +69,7 @@ export function localBackend() {
           window.removeEventListener('pagehide', offline);
           channel.removeEventListener('message', onMessage);
           listener = null;
-          if (what === 'room') { localStorage.removeItem(key); channel.postMessage(code); } else await handle.update(what === 'player' ? { [`players/${uid}`]: null } : { [`players/${uid}/online`]: false, [`players/${uid}/left`]: true });
+          if (what === 'room') { local.remove(key); channel.postMessage(code); } else await handle.update(what === 'player' ? { [`players/${uid}`]: null } : { [`players/${uid}/online`]: false, [`players/${uid}/left`]: true });
         },
       };
       const offline = () => write((s) => s.players?.[uid] && setPath(s, `players/${uid}/online`, false));
@@ -82,9 +85,15 @@ export async function firebaseBackend(config) {
     import('firebase/database'),
   ]);
   const app = initializeApp(config);
-  const session = auth.getAuth(app);
+  // the same places to remember the player as the default, without the code for sign-in windows
+  const session = auth.initializeAuth(app, { persistence: [auth.indexedDBLocalPersistence, auth.browserLocalPersistence, auth.browserSessionPersistence] });
   await auth.signInAnonymously(session);
   const uid = session.currentUser.uid;
+  if (NAME === 'meta') {
+    // Facebook only allows the addresses entered in the dashboard: always start at the main one, over a web socket
+    db.forceWebSockets();
+    local.keys().filter((k) => k.startsWith('firebase:host:')).forEach(local.remove);
+  }
   const database = db.getDatabase(app);
   let offset = 0;
   db.onValue(db.ref(database, '.info/serverTimeOffset'), (s) => { offset = s.val() || 0; });

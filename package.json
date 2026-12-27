@@ -8,7 +8,9 @@
     "build": "node tools/build.mjs web",
     "build:crazygames": "node tools/build.mjs crazygames",
     "build:crazygames:ads": "node tools/build.mjs crazygames --ads",
+    "build:meta": "node tools/build.mjs meta",
     "e2e": "node tools/build.mjs test && node tests/e2e.mjs",
+    "e2e:meta": "node tools/build.mjs test-meta && node tests/meta.mjs",
     "e2e:online": "node tools/build.mjs test && node tests/online.mjs",
     "e2e:portal": "node tools/build.mjs test && node tools/build.mjs test-crazygames && node tools/build.mjs test-crazygames --ads && node tests/portal.mjs"
   },
