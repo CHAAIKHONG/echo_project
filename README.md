@@ -10,7 +10,7 @@
 - 每日谜案（全世界同一份）和每个主题的随机案子
 - 新房间从第一关开始，房间就是存档，下次可以继续
 - 房间码联机、内置语音、聊天、共用笔记、标记；一个人也能玩，带三片镜片
-- 3D 第一人称和俯视随时切换，电脑和手机都行，中文 / English
+- 第一人称和第三人称随时切换（按 V），电脑和手机都行，中文 / English
 
 *A co-op detective puzzle game for 1–6 players. Every document can be read through only one colour of lens, so you have to talk. Plays in the browser, in English and Chinese.*
 

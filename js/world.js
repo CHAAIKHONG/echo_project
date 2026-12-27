@@ -23,7 +23,7 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(theme.fog);
-  const fog = new THREE.Fog(theme.fog, 9, 34);
+  scene.fog = new THREE.Fog(theme.fog, 9, 34);
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.16;
@@ -33,8 +33,6 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
   const persp = new THREE.PerspectiveCamera(70, 1, 0.08, 70);
   persp.rotation.order = 'YXZ';
   scene.add(persp);
-  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 80);
-  ortho.rotation.set(-Math.PI / 2, 0, 0);
 
   const set = buildScenery(scene, theme, rooms);
   const { std, trimMat, darkMat, woodMat, brassMat, paperMat } = set.materials;
@@ -185,9 +183,14 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
       group.add(tag);
     }
     scene.add(group);
-    return { group, bust, legs, arms, name, color, target: null, phase: 0, swing: 0 };
+    const cloth = [coat, dark, skin, band].map((m) => [m, m.color.clone()]);
+    return { group, bust, legs, arms, name, color, cloth, target: null, phase: 0, swing: 0 };
   }
   function walk(a, speed, dt) {
+    // a hat right under the lamp would burn out to white
+    const { x, z } = a.group.position;
+    const under = Math.min(1, 0.36 + Math.hypot(x, z - centreZ(Math.max(0, Math.round(-z / ROOM)))) * 0.24);
+    for (const [m, base] of a.cloth) m.color.copy(base).multiplyScalar(under);
     a.phase += dt * speed * 3.1;
     a.swing += (Math.min(1, speed / 2.4) - a.swing) * Math.min(1, dt * 9);
     const s = Math.sin(a.phase) * 0.62 * a.swing;
@@ -203,7 +206,9 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
   const keys = new Set();
   const stick = { x: 0, y: 0 };
   const length = rooms * ROOM;
-  let mode = '3d';
+  let mode = 'first'; // or 'third': the camera follows behind the right shoulder
+  let reachBack = 0; // how far behind the camera is now, 0 to 1 of the full distance
+  let facing = 0; // which way your own figure is turned
   let enabled = !attract;
   let self = null;
   let focus = null;
@@ -230,14 +235,8 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     composer.setSize(w, h);
     if (level === 1) bloom.setSize((w * ratio) / 2, (h * ratio) / 2);
     persp.aspect = w / h;
-    persp.fov = w < h ? 90 : 70; // wider in portrait so side objects stay visible
+    persp.fov = w < h ? (mode === 'third' ? 80 : 90) : 70; // wider in portrait so side objects stay visible
     persp.updateProjectionMatrix();
-    const viewH = w < h ? 18 : 12.4;
-    ortho.left = (-viewH * w) / h / 2;
-    ortho.right = (viewH * w) / h / 2;
-    ortho.top = viewH / 2;
-    ortho.bottom = -viewH / 2;
-    ortho.updateProjectionMatrix();
   }
   function applyQuality() {
     renderer.shadowMap.enabled = level > 0;
@@ -247,7 +246,7 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
       composer.renderTarget2.dispose();
     }
     for (const rig of set.rigs) rig.key.castShadow = level > 0;
-    set.dust.visible = level > 0 && mode === '3d';
+    set.dust.visible = level > 0;
     resize();
   }
   const observer = new ResizeObserver(resize);
@@ -263,12 +262,12 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
 
-  // Mouse look: the pointer is held by the page while you walk around, and let go for panels, the top view and Esc.
+  // Mouse look: the pointer is held by the page while you walk around, and let go for panels and Esc.
   let canLook = !attract && !touch && Boolean(renderer.domElement.requestPointerLock);
   let lookFails = 0;
   let looked = false;
   const looking = () => document.pointerLockElement === renderer.domElement;
-  const wantsLook = () => canLook && enabled && mode === '3d' && !looking();
+  const wantsLook = () => canLook && enabled && !looking();
   /** Browsers refuse without a click, and for about a second after Esc; a click therefore tries once more. */
   async function look(retry = false) {
     if (!wantsLook()) return;
@@ -283,7 +282,7 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     if (!looking()) return;
     looked = true;
     drag = null;
-    if (!enabled || mode !== '3d') unlook(); // a panel opened while the browser was still switching
+    if (!enabled) unlook(); // a panel opened while the browser was still switching
   };
   const turn = (dx, dy, k) => {
     pose.yaw -= dx * k;
@@ -321,7 +320,7 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     drag.x = e.clientX;
     drag.y = e.clientY;
     drag.moved += Math.abs(dx) + Math.abs(dy);
-    if (mode === '3d' && enabled) turn(dx, dy, (e.pointerType === 'touch' ? 0.0062 : 0.005) * sensitivity);
+    if (enabled) turn(dx, dy, (e.pointerType === 'touch' ? 0.0062 : 0.005) * sensitivity);
   });
   canvas.addEventListener('pointerup', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -333,7 +332,7 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
   });
   /** Uses the object at this point of the view, if it is within reach. */
   function tapAt(x, y) {
-    ray.setFromCamera(new THREE.Vector2(x, y), mode === '3d' ? persp : ortho);
+    ray.setFromCamera(new THREE.Vector2(x, y), persp);
     for (const hit of ray.intersectObjects(items.filter((i) => i.group.visible).map((i) => i.group), true)) {
       let node = hit.object;
       while (node && !node.userData.id) node = node.parent;
@@ -356,6 +355,34 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     const deep = theme.kit === 'mine' ? 1.5 : 0.75; // ore carts stand further out than bookcases
     if (theme.kit !== 'station' && Math.abs(x) > HALF - deep && dz > (deep > 1 ? -1.1 : -1.4) && dz < (deep > 1 ? 0.75 : 1)) return false;
     return !items.some((o) => o.kind === 'doc' && Math.abs(o.group.position.x - x) < 0.72 && Math.abs(o.group.position.z - z) < 0.62);
+  }
+
+  /** Whether the following camera may be at this point: below the lamps, and not in a wall, a closed door or furniture. */
+  function open(x, y, z) {
+    if (Math.abs(x) > HALF - 0.3 || y < 0.3 || y > HEIGHT - 1 || z > HALF - 0.3 || z < HALF - length + 0.3) return false;
+    for (let i = 0; i < rooms - 1; i++) {
+      if (Math.abs(z - (centreZ(i) - HALF)) < 0.35 && (Math.abs(x) > 1 || y > 2.6 || set.doors[i].amount < 0.55)) return false;
+    }
+    const dz = z - centreZ(Math.max(0, Math.min(rooms - 1, Math.round(-z / ROOM))));
+    if (theme.kit !== 'station' && y < 2.4 && Math.abs(x) > HALF - 0.75 && dz > -1.5 && dz < 1.1) return false;
+    return !items.some((o) => o.kind === 'doc' && y < 1.5 && Math.abs(o.group.position.x - x) < 0.6 && Math.abs(o.group.position.z - z) < 0.55);
+  }
+
+  const SHOULDER = new THREE.Vector3();
+  const turnBy = new THREE.Euler(0, 0, 0, 'YXZ');
+  function follow(dt) {
+    const tall = persp.aspect < 1;
+    SHOULDER.set(tall ? 0.34 : 0.78, 0.34, tall ? 2.9 : 2.5).applyEuler(turnBy.set(pose.pitch, pose.yaw, 0));
+    // go back from the head as far as there is room
+    let free = 0;
+    for (let k = 1; k <= 20; k++) {
+      const f = k / 20;
+      if (!open(pose.x + SHOULDER.x * f, 1.52 + SHOULDER.y * f, pose.z + SHOULDER.z * f)) break;
+      free = f;
+    }
+    // in at once, so that no wall is ever between you and the camera; out again gently
+    reachBack = free < reachBack ? free : reachBack + (free - reachBack) * Math.min(1, dt * 5);
+    persp.position.set(pose.x + SHOULDER.x * reachBack, 1.52 + SHOULDER.y * reachBack, pose.z + SHOULDER.z * reachBack);
   }
 
   // ---- loop ----
@@ -392,16 +419,12 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     const len = Math.hypot(ix, iy);
     if (enabled && len > 0.1) {
       if (len > 1) { ix /= len; iy /= len; }
-      let vx = ix;
-      let vz = iy;
-      if (mode === '3d') {
-        const sin = Math.sin(pose.yaw);
-        const cos = Math.cos(pose.yaw);
-        vx = ix * cos + iy * sin;
-        vz = -ix * sin + iy * cos;
-      } else {
-        pose.yaw = Math.atan2(-vx, -vz);
-      }
+      const sin = Math.sin(pose.yaw);
+      const cos = Math.cos(pose.yaw);
+      const vx = ix * cos + iy * sin;
+      const vz = -ix * sin + iy * cos;
+      const bend = Math.atan2(-vx, -vz) - facing; // your figure turns the way it walks
+      facing += Math.atan2(Math.sin(bend), Math.cos(bend)) * Math.min(1, dt * 11);
       // small sub-steps so a slow frame cannot skip through a wall
       const steps = Math.ceil(dt / 0.05);
       const stride = (SPEED * dt) / steps;
@@ -426,16 +449,19 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
       shake = Math.max(0, shake - dt * 2.2);
       const sway = calm ? 0 : Math.min(1, speed / 3);
       const jolt = calm ? 0 : shake;
-      persp.position.set(pose.x + Math.sin(bob) * 0.018 * sway + (Math.random() - 0.5) * jolt * 0.06, 1.62 + Math.abs(Math.cos(bob)) * 0.035 * sway, pose.z);
+      if (mode === 'third') {
+        follow(dt);
+        persp.position.x += (Math.random() - 0.5) * jolt * 0.06;
+      } else {
+        persp.position.set(pose.x + Math.sin(bob) * 0.018 * sway + (Math.random() - 0.5) * jolt * 0.06, 1.62 + Math.abs(Math.cos(bob)) * 0.035 * sway, pose.z);
+      }
       persp.rotation.set(pose.pitch + (Math.random() - 0.5) * jolt * 0.02, pose.yaw, 0);
     }
-    // keep the room framed instead of showing empty space behind the entrance
-    ortho.position.set(0, 20, Math.min(pose.z, HALF + 1.2 - ortho.top));
 
     if (self) {
       self.group.position.set(pose.x, 0, pose.z);
-      self.group.rotation.y = pose.yaw;
-      self.group.visible = mode === '2d';
+      self.group.rotation.y = facing;
+      self.group.visible = mode === 'third' && reachBack > 0.3; // with your back to the wall the camera is inside the head
       walk(self, speed, dt);
     }
     for (const a of avatars.values()) {
@@ -448,15 +474,15 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
       let turn = a.target[2] - a.group.rotation.y;
       turn = Math.atan2(Math.sin(turn), Math.cos(turn));
       a.group.rotation.y += turn * k;
-      // someone standing where you stand would fill the whole view
-      a.group.visible = mode !== '3d' || Math.hypot(a.group.position.x - pose.x, a.group.position.z - pose.z) > 0.75;
+      // someone standing where the camera is would fill the whole view
+      a.group.visible = Math.hypot(a.group.position.x - persp.position.x, a.group.position.z - persp.position.z) > 0.75;
       walk(a, (Math.hypot(dx, dz) * k) / Math.max(dt, 0.001), dt);
     }
     for (const item of items) {
       if (item.icon) {
         const near = item.id === focus;
         // up close the marker shrinks out of the way of the thing it marks
-        const size = 0.46 * (near ? 1.28 + Math.sin(time * 6) * 0.06 : 1) * (mode === '3d' ? Math.min(1, 0.3 + distance(item) * 0.24) : 1);
+        const size = 0.46 * (near ? 1.28 + Math.sin(time * 6) * 0.06 : 1) * Math.min(1, 0.3 + distance(item) * 0.24);
         item.icon.scale.setScalar(item.icon.scale.x + (size - item.icon.scale.x) * Math.min(1, dt * 10));
         item.icon.position.y = item.baseY + Math.sin(time * 1.6 + item.group.position.x) * 0.035;
       } else {
@@ -464,7 +490,7 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
         item.group.userData.spin.position.y = item.group.userData.halo.position.y = 1.15 + Math.sin(time * 1.3) * 0.08;
       }
     }
-    set.animate(time, dt, mode === '3d' ? persp.position.z : pose.z);
+    set.animate(time, dt, attract ? persp.position.z : pose.z);
     for (let i = pings.length - 1; i >= 0; i--) {
       const p = pings[i];
       p.life -= dt;
@@ -478,23 +504,17 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     }
     shadowAge += dt;
     if (shadowAge > (level === 2 ? 0.045 : 0.12)) { shadowAge = 0; renderer.shadowMap.needsUpdate = true; }
-    const camera = mode === '3d' ? persp : ortho;
-    if (level > 0 && mode === '3d') {
-      renderPass.camera = camera;
-      composer.render(dt);
-    } else {
-      renderer.render(scene, camera);
-    }
+    if (level > 0) composer.render(dt);
+    else renderer.render(scene, persp);
   }
 
   function setMode(next) {
     mode = next;
-    for (const o of [...set.overhead, ...set.beams]) o.visible = mode === '3d';
-    set.dust.visible = level > 0 && mode === '3d';
-    scene.fog = mode === '3d' ? fog : null;
-    if (mode === '3d') look(); else unlook();
+    facing = pose.yaw;
+    reachBack = 0; // the camera glides out of the head
+    resize();
+    look();
   }
-  setMode('3d');
   applyQuality();
   frame = requestAnimationFrame(tick);
 
@@ -504,7 +524,11 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
     /** 'on' while the mouse turns the view, 'off' when a click would start that, null when it does not apply. */
     get looking() { return looking() ? 'on' : wantsLook() ? 'off' : null; },
     pose,
+    /** Which way your figure looks to the others. */
+    get heading() { return mode === 'third' ? facing : pose.yaw; },
     stick,
+    /** Where the camera is, and how far it stands behind you (0 in first person); used by the tests. */
+    get eye() { return { x: persp.position.x, y: persp.position.y, z: persp.position.z, back: mode === 'third' ? reachBack : 0 }; },
     /** How far the player has walked and turned; used by the tutorial. */
     get activity() { return { travelled, turned }; },
     get qualityLevel() { return LEVELS[level]; },
@@ -559,9 +583,9 @@ export function createWorld(container, { theme, rooms, objects = [], onTap = () 
       item.icon?.material.color.copy(c).multiplyScalar(1.25);
       item.group.userData.halo?.material.color.copy(c);
     },
-    setSelf(name, color) {
+    setSelf(color) {
       if (self) scene.remove(self.group);
-      self = agent(name, color);
+      self = agent('', color); // you know your own name
     },
     setOthers(list) {
       const keep = new Set(list.map((p) => p.id));

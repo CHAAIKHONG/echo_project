@@ -394,9 +394,8 @@ export function buildScenery(scene, theme, rooms) {
 
   const doors = [];
   const groups = [];
-  const overhead = []; // hidden in the 2D view
+  const overhead = [];
   const flames = [];
-  const beams = [];
 
   for (let i = 0; i < rooms; i++) {
     const g = new THREE.Group();
@@ -409,7 +408,7 @@ export function buildScenery(scene, theme, rooms) {
     overhead.push(lid);
     plane(g, ROOM, HEIGHT, wallMat, -HALF, HEIGHT / 2, 0, 0, Math.PI / 2);
     plane(g, ROOM, HEIGHT, wallMat, HALF, HEIGHT / 2, 0, 0, -Math.PI / 2);
-    // solid backing so the 2D view shows wall thickness and no light leaks
+    // solid backing, so that no light leaks through
     for (const s of [-1, 1]) box(g, 0.3, HEIGHT, ROOM, darkMat, s * (HALF + 0.16), HEIGHT / 2, 0, false);
     if (i === 0) {
       plane(g, ROOM, HEIGHT, wallMat, 0, HEIGHT / 2, HALF, 0, Math.PI);
@@ -517,7 +516,6 @@ export function buildScenery(scene, theme, rooms) {
       const mat = std(white, { map: tex.texture(tex.rug(theme.rug ?? shade(theme.accent, 0.45), shade(theme.accent, 0.62), 0x9c8a62)), roughness: 1 });
       plane(g, 3.6, 3.6, mat, 0, 0.012, 0.6, -Math.PI / 2);
     }
-    g.traverse((o) => { if (o.userData.beam) beams.push(o); });
     const moving = new Set([...overhead, ...flames, ...doors.flatMap((d) => d.leaves.map((l) => l.leaf))]);
     overhead.filter((o) => o.isGroup).forEach((o) => mergeStatic(o));
     doors.at(-1)?.leaves.forEach((l) => l.leaf.isGroup && mergeStatic(l.leaf));
@@ -557,8 +555,6 @@ export function buildScenery(scene, theme, rooms) {
   return {
     groups,
     doors,
-    overhead,
-    beams,
     dust,
     rigs,
     materials: { std, trimMat, darkMat, woodMat, brassMat, paperMat, lampMat },

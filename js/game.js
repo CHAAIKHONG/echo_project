@@ -43,8 +43,8 @@ export function createGame(root, ctx) {
   const slots = practice ? SOLO_LENSES : Math.max(2, roster.length);
   const puzzles = buildPuzzles(levelId, seed, slots);
   let slot = Math.max(0, roster.indexOf(uid));
-  let mode = platform.storage.get('echo-view') || '3d';
-  if (tutorial) mode = '3d';
+  // '2d' is what the view behind the player was before: a plan of the room
+  let mode = !tutorial && ['third', '2d'].includes(platform.storage.get('echo-view')) ? 'third' : 'first';
   let panel = null; // { el, refresh, key, lock }
   let cooldownUntil = 0;
   const startedSeen = room.now();
@@ -111,9 +111,9 @@ export function createGame(root, ctx) {
     return { update() {}, redraw() {}, dispose() {} };
   }
   world.pose.x = practice ? 0 : (slot % 3 - 1) * 1.2;
-  world.pose.z = 3.4 - Math.floor(slot / 3);
+  world.pose.z = (mode === 'third' ? 2.3 : 3.4) - Math.floor(slot / 3); // the camera behind you needs room too
   world.setMode(mode);
-  world.setSelf(nameOf(uid), colorOfSlot(slot));
+  world.setSelf(colorOfSlot(slot));
   audio.music(theme.music);
   platform.play();
 
@@ -302,12 +302,11 @@ export function createGame(root, ctx) {
 
   function ping() {
     const { x, z, yaw } = world.pose;
-    const ahead = mode === '3d' ? 1.5 : 0;
-    room.push('pings', { by: uid, x: x - Math.sin(yaw) * ahead, z: z - Math.cos(yaw) * ahead, at: room.now() });
+    room.push('pings', { by: uid, x: x - Math.sin(yaw) * 1.5, z: z - Math.cos(yaw) * 1.5, at: room.now() });
   }
 
   function switchView() {
-    mode = mode === '3d' ? '2d' : '3d';
+    mode = mode === 'first' ? 'third' : 'first';
     platform.storage.set('echo-view', mode);
     world.setMode(mode);
     drawHud();
@@ -321,7 +320,7 @@ export function createGame(root, ctx) {
     gameEl.style.setProperty('--lens', colorOfSlot(slot));
     tint.classList.remove('swap');
     requestAnimationFrame(() => tint.classList.add('swap'));
-    world.setSelf(nameOf(uid), colorOfSlot(slot));
+    world.setSelf(colorOfSlot(slot));
     drawHud();
     markers();
   }
@@ -346,7 +345,7 @@ export function createGame(root, ctx) {
         h('div', { class: 'right' }, team, h('button', { class: 'x', 'aria-label': t('settings'), onclick: ctx.onSettings }, '⚙'), h('button', { class: 'x', 'aria-label': t('leave'), onclick: askLeave }, '✕'))),
       touch || tutorial ? null : h('p', { class: 'help' }, t(practice ? 'helpSolo' : 'helpKeys').split('|').map((x) => h('span', null, x))),
       h('div', { class: 'bottom' }, lenses, h('nav', { class: 'bar' },
-        tutorial ? null : tool(mode === '3d' ? t('view2d') : t('view3d'), 'V', switchView),
+        tutorial ? null : tool(t(mode === 'first' ? 'viewThird' : 'viewFirst'), 'V', switchView),
         tool(t('notebook'), 'N', openNotebook),
         practice ? null : tool(t('chat'), 'T', openChat),
         tool(t('hints'), 'H', openHints),
@@ -454,8 +453,8 @@ export function createGame(root, ctx) {
       }
     }
     coachStep();
-    const { x, z, yaw } = world.pose;
-    const pos = [Math.round(x * 20) / 20, Math.round(z * 20) / 20, Math.round(yaw * 20) / 20];
+    const { x, z } = world.pose;
+    const pos = [Math.round(x * 20) / 20, Math.round(z * 20) / 20, Math.round(world.heading * 20) / 20];
     if (!practice && pos.join() !== sent) {
       sent = pos.join();
       room.update({ [`players/${uid}/pos`]: pos });

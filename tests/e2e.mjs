@@ -144,6 +144,24 @@ async function tutorial(page, base) {
   await page.click('.folder .primary');
   await page.waitForFunction(() => window.__game.session?.state.meta.levelId === 'mine-1' && window.__game.session.state.meta.status === 'playing' && document.querySelector('.timer:not([hidden])'));
   await helpSteps(page);
+  await thirdPerson(page);
+}
+
+/** V puts the camera behind the detective. It never ends up in a wall, and V brings it back. */
+async function thirdPerson(page) {
+  const eye = () => here(page, () => ({ ...window.__game.session.game.world.eye, pose: { ...window.__game.session.game.world.pose } }));
+  const stand = async (pose) => { await here(page, (p) => Object.assign(window.__game.session.game.world.pose, p), pose); await page.waitForTimeout(900); return eye(); };
+  assert.equal((await eye()).back, 0);
+  await page.keyboard.press('v');
+  const free = await stand({ x: 0, z: 0.5, yaw: 0, pitch: -0.05 });
+  assert.ok(free.back > 0.9 && free.z > 2.5, `the camera stands behind (${JSON.stringify(free)})`);
+  for (const pose of [{ x: 0, z: 4.5, yaw: 0, pitch: 0 }, { x: 4.4, z: -3.5, yaw: Math.PI / 2, pitch: 0.7 }, { x: -4.4, z: 3.6, yaw: 2.4, pitch: -0.9 }, { x: 0, z: -4.3, yaw: Math.PI, pitch: 0 }]) {
+    const e = await stand(pose);
+    assert.ok(Math.abs(e.x) < 4.95 && e.z < 4.95 && e.z > -4.95 && e.y > 0.2 && e.y < 2.8, `inside the room: ${JSON.stringify(e)}`);
+  }
+  await page.keyboard.press('v');
+  await page.waitForTimeout(300);
+  assert.equal((await eye()).back, 0);
 }
 
 /** Someone who knows the game can skip the training, with the mouse still held by the game. */
@@ -205,7 +223,9 @@ async function cookies(page, base) {
   assert.equal(await page.locator('.consent').count(), 0);
 }
 
+const FROM_BEHIND = ['archive-2', 'station-3', 'detective-4', 'mine-5']; // these are played in third person
 async function playLevel(page, id) {
+  await here(page, (view) => localStorage.setItem('echo-view', view), FROM_BEHIND.includes(id) ? 'third' : 'first');
   await here(page, (x) => window.__game.startSolo(x), id);
   await page.waitForFunction((x) => window.__game.session?.state?.meta.levelId === x && window.__game.session.game, id, { timeout: 8000 });
   await solveCase(page, id);
