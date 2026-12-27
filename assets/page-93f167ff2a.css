@@ -1,5 +1,5 @@
 /* Reading pages: guide and privacy, on the bureau's ledger paper. */
-@font-face { font-family: "Bureau"; src: url("../fonts/bureau-d124531b36.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Bureau"; src: url("../fonts/bureau-bd3e7966b3.woff2") format("woff2"); font-display: swap; }
 :root { --ink: #1f2247; --soft: #4b5078; --ledger: #dbe5d5; --sheet: #f7faf4; --rule: #cbd7c5; --carbon: #1d2046; --display: "Bureau", "Arial Narrow", "PingFang SC", "Microsoft YaHei", sans-serif; --body: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--ledger); color: var(--ink); font: 400 17px/1.65 var(--body); }

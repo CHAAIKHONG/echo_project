@@ -1,6 +1,6 @@
 /* Look: a 1960s office form seen through coloured decoder lenses.
    carbon blue-violet ground, ledger-green paper, three lens inks (red, cyan, yellow). */
-@font-face { font-family: "Bureau"; src: url("../fonts/bureau-d124531b36.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Bureau"; src: url("../fonts/bureau-bd3e7966b3.woff2") format("woff2"); font-display: swap; }
 :root {
   --carbon: #1d2046;
   --carbon-2: #2a2e5f;
@@ -578,3 +578,25 @@ body:has(.report) #toasts { top: auto; bottom: 20px; }
   .lock .planets .row button { padding: 4px 6px; gap: 4px; font-size: 14px; text-align: left; }
   .lock .planets .planet { width: 38px; max-width: 38px; }
 }
+
+/* ---- cookies ---- */
+.consent { position: fixed; z-index: 6; right: 28px; bottom: 28px; width: min(440px, calc(100% - 56px)); background: var(--ledger); color: var(--ink); padding: 20px 22px; border-radius: 4px; box-shadow: -4px 0 0 var(--red), 4px 0 0 var(--cyan), 0 14px 40px rgba(8,10,30,.55); }
+.consent h2 { font-size: 26px; margin-bottom: 6px; }
+.consent p { font-size: 15px; margin-bottom: 14px; }
+.consent a { color: inherit; }
+.consent .yes { background: var(--carbon); color: var(--ledger); font-weight: 700; white-space: nowrap; }
+.consent .quiet { color: #474c79; }
+.consent .quiet:hover { color: var(--ink); }
+.cookies { z-index: 16; }
+.cookie { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; align-items: start; cursor: pointer; }
+.cookie input { width: 22px; height: 22px; margin: 2px 0 0; grid-row: span 2; accent-color: var(--cyan); }
+.cookie span { color: var(--soft); font-size: 15px; }
+.cookie:has(:disabled) { cursor: default; }
+@media (max-width: 860px) {
+  .consent { right: 14px; left: 14px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; padding: 16px 18px; }
+  .consent h2 { font-size: 22px; }
+  .consent .yes { flex: 1; padding-inline: 10px; }
+  .asking { padding-bottom: 290px; }
+  .home.asking { justify-content: flex-start; }
+}
+@media (max-height: 520px) { .consent { left: auto; width: min(340px, 44%); bottom: 12px; padding: 12px 16px; } .consent p { font-size: 14px; margin-bottom: 10px; } .asking { padding-bottom: 20px; } }
