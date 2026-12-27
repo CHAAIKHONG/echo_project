@@ -1,5 +1,5 @@
 /* The dashboard: one long report sheet on the bureau's ledger green, in the inks of the game. */
-@font-face { font-family: "Bureau"; src: url("../fonts/bureau-f7a83dc6bb.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Bureau"; src: url("../fonts/bureau-d124531b36.woff2") format("woff2"); font-display: swap; }
 :root {
   color-scheme: light;
   --carbon: #1d2046; --sheet: #f7faf4; --ledger: #dbe5d5; --rule: #d3ddcd; --track: #e4ebdf;

@@ -1,6 +1,6 @@
 /* Look: a 1960s office form seen through coloured decoder lenses.
    carbon blue-violet ground, ledger-green paper, three lens inks (red, cyan, yellow). */
-@font-face { font-family: "Bureau"; src: url("../fonts/bureau-f7a83dc6bb.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Bureau"; src: url("../fonts/bureau-d124531b36.woff2") format("woff2"); font-display: swap; }
 :root {
   --carbon: #1d2046;
   --carbon-2: #2a2e5f;
