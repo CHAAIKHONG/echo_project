@@ -47,7 +47,7 @@ npm run e2e:meta          # Facebook 版本，用模拟的 SDK 和一样严格�
 
 `admin.html` 是站长的后台：访客、开局、每一关的过关率、从哪里来、几点最多人。打开它，照着页面上的步骤开启邮箱登录，再把它给你的规则贴到 Realtime Database 的 Rules。`database.rules.json` 里的 `OWNER_UID` 就是站长账号的编号，换掉以前没有人能看数据。
 
-`js/stats.js` 只送匿名的总数，玩家可以在设置里关掉。`admin.html?demo=1` 用示范数据看样子。
+`js/stats.js` 只送匿名的总数。`js/consent.js` 是 Cookie 提示：玩家还没选以前，只数不需要在设备上留记号的东西；选“只要必要的”就什么都不数。`admin.html?demo=1` 用示范数据看样子。
 
 ## 广告（可选）
 

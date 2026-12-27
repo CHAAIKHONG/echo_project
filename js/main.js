@@ -18,7 +18,8 @@ import { savedRooms, rememberRoom, forgetRoom, CLEAN } from './rooms.js';
 import { getSettings, saveSettings, loadProgress, loadStats, loadUnsealed, saveUnsealed, recordWin, streak, AWARDS } from './store.js';
 import { STEAM_URL, PRIVACY_URL } from './links.js';
 import { moveHouse } from './move.js';
-import { startStats, stopStats, count, countOnce, caseKey } from './stats.js';
+import { consent, consentBar, consentPanel, decide, mustAsk, onConsent } from './consent.js';
+import { startStats, count, countOnce, caseKey } from './stats.js';
 /* global BUILD */
 
 const app = document.getElementById('app');
@@ -51,7 +52,7 @@ function setBackdrop(theme) {
 }
 
 function screen(cls, ...children) {
-  app.replaceChildren(h('main', { class: `page ${cls}` }, ...children));
+  app.replaceChildren(h('main', { class: `page ${cls}` }, ...children.filter(Boolean)));
 }
 
 /** Closed cases and their stars: your own when you play alone, the room's when you play with friends. */
@@ -105,7 +106,7 @@ function home() {
   const row = (name, note, onclick, cls = '') => h('button', { class: `entry ${cls}`, onclick: () => { audio.play('click'); onclick(); } }, h('b', null, name), h('span', null, note));
   const dailyNote = [dailyStars ? t('dailyDone') : t('dailyOpen'), days ? t('streak', { n: days }) : ''].filter(Boolean).join(getLang() === 'zh' ? '，' : ', ');
   const rooms = savedRooms().length;
-  screen('home',
+  screen(mustAsk() ? 'home asking' : 'home',
     h('div', { class: 'masthead' }, h('h1', { 'data-text': t('title') }, t('title')), h('p', null, t('tagline'))),
     h('nav', { class: 'entries' },
       trained() ? null : h('p', { class: 'small' }, t('trainingFirst')),
@@ -120,7 +121,8 @@ function home() {
         button(getLang() === 'zh' ? 'English' : '中文', () => { setLang(getLang() === 'zh' ? 'en' : 'zh'); home(); }, 'quiet'),
         platform.desktop ? button(t('quit'), () => window.close(), 'quiet') : null,
         STEAM_URL && !platform.desktop && !platform.portal ? h('a', { class: 'quiet', href: STEAM_URL, target: '_blank', rel: 'noopener' }, 'Steam') : null,
-        platform.privacyLink ? button(t('privacy'), platform.privacyLink, 'quiet') : h('a', { class: 'quiet', href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, t('privacy')))));
+        platform.privacyLink ? button(t('privacy'), platform.privacyLink, 'quiet') : h('a', { class: 'quiet', href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, t('privacy')))),
+    consentBar(home));
 }
 
 const starCount = (progress) => Object.values(progress).reduce((n, x) => n + x, 0);
@@ -151,7 +153,7 @@ function friends(code = '') {
       button(t('continueRoom'), () => { const nick = need(); if (nick) enter({ nick, code: room.code, restore: room }); }, 'primary'), erase);
   };
   const rooms = code ? [] : savedRooms();
-  screen('friends',
+  screen(mustAsk() ? 'friends asking' : 'friends',
     button(t('back'), home, 'quiet backlink'),
     h('h1', { class: 'title' }, t('friends')),
     h('div', { class: 'friendsdesk' },
@@ -162,7 +164,8 @@ function friends(code = '') {
         code ? null : h('p', { class: 'small' }, t('orJoin')),
         h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); join(); } }, codeInput, h('button', { class: code ? 'primary' : '' }, t('join')))),
       rooms.length ? h('section', { class: 'saves' }, h('h2', null, t('savedRooms')), h('ul', null, rooms.map(roomCard))) : null),
-    firebaseConfig ? null : h('p', { class: 'notice' }, t('localMode')));
+    firebaseConfig ? null : h('p', { class: 'notice' }, t('localMode')),
+    consentBar(() => friends(code)));
   (saved ? codeInput : name).focus();
   if (!saved) platform.username().then((u) => { if (u && !name.value) name.value = u.slice(0, 14); });
 }
@@ -222,7 +225,7 @@ function openSettings(redraw) {
       slider(t('setLook'), 'sensitivity', 0.4, 2),
       pick(t('setQuality'), s.quality, [['auto', t('qAuto')], ['low', t('qLow')], ['medium', t('qMedium')], ['high', t('qHigh')]], (v) => apply({ quality: v })),
       pick(t('setCalm'), s.calm, [[false, t('off')], [true, t('on')]], (v) => apply({ calm: v })),
-      platform.portal || platform.desktop ? null : pick(t('setStats'), s.stats, [[true, t('on')], [false, t('off')]], (v) => { apply({ stats: v }); if (v) countPlayers(); else stopStats(); }))));
+      platform.portal || platform.desktop ? null : h('div', { class: 'field' }, h('span', null, 'Cookie'), h('div', { class: 'segments' }, h('button', { onclick: () => { audio.play('click'); consentPanel(); } }, t('cookiePick')))))));
   document.body.append(box);
   window.addEventListener('keydown', esc, true);
   session?.game?.setPaused(true);
@@ -657,13 +660,19 @@ async function refreshIfOutdated() {
   } catch { /* offline: keep playing the version we have */ }
 }
 
-const countPlayers = () => startStats({ on: getSettings().stats, touch: platform.touch, lang: getLang() });
+/** Statistics and ads follow the player's cookie choice, now and whenever it changes. */
+function applyConsent() {
+  startStats({ stats: consent().stats, touch: platform.touch, lang: getLang() });
+  platform.personalAds(consent().ads === true);
+}
 
 async function boot() {
   if (moveHouse()) return;
   await initPlatform();
   initLang();
-  countPlayers();
+  if (getSettings().stats === false && consent().stats === null) decide({ stats: false, ads: false }); // switched off before there was a cookie question
+  onConsent(applyConsent);
+  applyConsent();
   if (platform.touch) document.documentElement.classList.add('touch');
   const guest = async () => platform.storage.get('echo-name') || (await platform.username())?.slice(0, 14) || `Agent${100 + Math.floor(Math.random() * 900)}`;
   const invited = String(platform.invitedRoom()).toUpperCase();
@@ -672,6 +681,10 @@ async function boot() {
   if (platform.portal && invited) enter({ nick: await guest(), code: invited });
   else if (platform.instantMultiplayer) enter({ nick: await guest(), create: true });
   else if (invited) begin(() => friends(invited));
+  if (location.hash === '#cookies') { // from the privacy page
+    history.replaceState(null, '', location.pathname + location.search);
+    if (!platform.portal && !platform.desktop) consentPanel(session ? null : home);
+  }
   platform.loaded();
   refreshIfOutdated();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfOutdated(); });

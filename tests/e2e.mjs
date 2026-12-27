@@ -158,6 +158,53 @@ async function skipTraining(page, base) {
   await page.waitForSelector('.prints');
 }
 
+/** The cookie question really decides: nothing is remembered before a yes, and a no removes and stops everything. */
+async function cookies(page, base) {
+  const sent = [];
+  await page.route('**/stats-here**', (r) => { sent.push(...Object.keys(JSON.parse(r.request().postData())).map((k) => k.split('/').pop())); return r.fulfill({ status: 204 }); });
+  const url = `${base}?stats=${encodeURIComponent(`${base}stats-here`)}`;
+  const notes = () => here(page, () => Object.keys(localStorage).filter((k) => /^echo-(seen|live|once-)/.test(k)));
+  const settle = () => page.waitForTimeout(3400);
+  await page.goto(url);
+  await page.waitForSelector('.consent');
+  await settle();
+  assert.ok(sent.includes('visits') && !sent.includes('people'), 'without an answer only openings are counted');
+  assert.deepEqual(await notes(), []);
+  assert.equal(await page.locator('.consent .yes').count(), 2, 'yes and no look alike');
+  await page.click('.consent .yes >> nth=0');
+  await page.waitForSelector('.consent', { state: 'detached' });
+  await settle();
+  assert.ok(sent.includes('people') && sent.includes('fresh'));
+  assert.equal(sent.filter((x) => x === 'visits').length, 1);
+  assert.ok((await notes()).includes('echo-seen'));
+  // the answer stays, and can be changed in the settings
+  await page.reload();
+  await page.waitForSelector('.entry');
+  assert.equal(await page.locator('.consent').count(), 0);
+  await page.click('.small-entries button:has-text("设置")');
+  await page.click('.settings button:has-text("Cookie 设置")');
+  assert.deepEqual(await page.$$eval('.cookie input', (l) => l.map((x) => [x.checked, x.disabled])), [[true, true], [true, false]], 'ads are not mentioned while there are none');
+  await page.click('.cookie >> nth=1');
+  await page.click('.cookies .primary');
+  assert.deepEqual(await notes(), [], 'a no removes the notes');
+  await page.keyboard.press('Escape');
+  await settle();
+  sent.length = 0;
+  await here(page, () => window.__game.startSolo('mine-1'));
+  await settle();
+  assert.deepEqual(sent, [], 'and stops the counting');
+  assert.ok(await here(page, () => localStorage.getItem('echo-consent')));
+  // refusing straight away, from the link in the privacy page
+  await here(page, () => localStorage.clear());
+  await page.goto(`${base}privacy.html`);
+  await page.click('a[href="./#cookies"] >> nth=0');
+  await page.waitForSelector('.cookies .cookie');
+  assert.equal(await page.locator('.cookie input:checked').count(), 1, 'nothing is ticked in advance');
+  await page.click('.cookies .primary');
+  await page.waitForSelector('.entry');
+  assert.equal(await page.locator('.consent').count(), 0);
+}
+
 async function playLevel(page, id) {
   await here(page, (x) => window.__game.startSolo(x), id);
   await page.waitForFunction((x) => window.__game.session?.state?.meta.levelId === x && window.__game.session.game, id, { timeout: 8000 });
@@ -184,7 +231,7 @@ async function main() {
     await probe.waitForSelector('.entry');
     const wanted = process.env.ONLY?.split(',');
     const withTutorial = !wanted || wanted.includes('tutorial');
-    const levels = wanted ? wanted.filter((id) => id !== 'tutorial') : [...await here(probe, () => window.__game.allLevels().map((l) => l.id)), 'cold-3-AAAAA-archive', 'cold-3-BBBBB-station', 'cold-3-CCCCC-detective', 'cold-3-DDDDD-mine', 'daily-2026-12-25'];
+    const levels = wanted ? wanted.filter((id) => !['tutorial', 'cookies'].includes(id)) : [...await here(probe, () => window.__game.allLevels().map((l) => l.id)), 'cold-3-AAAAA-archive', 'cold-3-BBBBB-station', 'cold-3-CCCCC-detective', 'cold-3-DDDDD-mine', 'daily-2026-12-25'];
     await probe.context().close();
     const queue = [...levels];
     const work = async () => {
@@ -199,6 +246,7 @@ async function main() {
       await page.context().close();
     };
     const jobs = Array.from({ length: Math.min(WORKERS, levels.length) }, work);
+    if (!wanted || wanted.includes('cookies')) jobs.push(newPage(false).then((p) => cookies(p, base)).then(() => console.log('ok  cookie choices')));
     if (withTutorial) jobs.push(newPage(false).then((p) => skipTraining(p, base)).then(() => console.log('ok  training skipped')), newPage(false).then((p) => tutorial(p, base)).then(() => console.log('ok  training, themes, first case and hints')));
     await Promise.all(jobs);
     assert.deepEqual(errors, []);

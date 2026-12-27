@@ -52,6 +52,7 @@ const GOOGLE_ADS = NAME === 'web' && (Boolean(ADSENSE_CLIENT && H5_ADS) || adTes
 
 function loadGoogleAds() {
   window.adsbygoogle = window.adsbygoogle || [];
+  window.adsbygoogle.requestNonPersonalizedAds = 1; // until the player allows more, see consent.js
   window.adsbygoogle.push({ preloadAdBreaks: 'on', sound: 'on' });
   const script = document.createElement('script');
   script.async = true;
@@ -236,6 +237,8 @@ export const platform = {
   privacyLink: META ? () => safe(() => fb?.openExternalLinkAsync(`${SITE_URL || OLD_URL}privacy.html`)) : null,
 
   // ---- ads ----
+  googleAds: GOOGLE_ADS,
+  personalAds: (on) => { if (GOOGLE_ADS) window.adsbygoogle.requestNonPersonalizedAds = on ? 0 : 1; },
   get rewardedAds() { return GOOGLE_ADS || Boolean(sdk && ADS_ON) || Boolean(PLACES.rewarded && can('getRewardedVideoAsync')); },
   /** Shows a video ad and resolves true only if it finished. Sound is muted only while an ad really plays. */
   ad(type, { onStart, onEnd } = {}) {

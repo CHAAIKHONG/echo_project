@@ -7,7 +7,7 @@ const read = (key, fallback) => {
 };
 const write = (key, value) => platform.storage.set(key, JSON.stringify(value));
 
-const SETTINGS = { music: 0.6, sfx: 0.8, voice: 1, sensitivity: 1, quality: 'auto', calm: false, stats: true };
+const SETTINGS = { music: 0.6, sfx: 0.8, voice: 1, sensitivity: 1, quality: 'auto', calm: false };
 const STATS = { solved: 0, locks: 0, cleanWins: 0, coop: 0, daily: {}, memos: [], best: {}, awards: [] };
 
 let settings = null;

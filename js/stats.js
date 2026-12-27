@@ -1,7 +1,9 @@
 // Anonymous totals for the owner's dashboard (admin.html). Only counters are sent: how many visits, which cases
 // are played and closed, and so on. No names, no IDs, nothing about a single player. Web version only.
+// Without the player's yes nothing is stored on the device: then only things that need no memory are counted.
 import { NAME } from './platform.js';
 import { firebaseConfig } from './firebase-config.js';
+import { local } from './storage.js';
 /* global BUILD */
 
 const BUILD_ID = typeof BUILD === 'undefined' ? 'dev' : BUILD;
@@ -14,16 +16,12 @@ export const hourOf = (ms) => new Date(ms + ZONE).getUTCHours();
 /** The name a case is counted under: story cases one by one, random ones per theme. */
 export const caseKey = (level) => (level.line.id === 'cold' ? `cold-${level.line.home}` : level.line.id === 'daily' ? 'daily' : level.id);
 
-const store = {
-  get: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
-  set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private window */ } },
-};
-
 let url = '';
 let queue = {};
 let timer = 0;
 let failures = 0;
 let running = false;
+let keep = false; // whether this browser may remember that it has been counted
 
 function send() {
   clearTimeout(timer);
@@ -37,11 +35,12 @@ function send() {
     .then((r) => { if (!r.ok) refused(); }, () => { if (++failures >= 3) url = ''; });
 }
 
+const forget = () => local.keys().filter((k) => /^echo-(seen$|live$|once-)/.test(k)).forEach(local.remove);
+
 /** The database does not take the numbers (its rules are not set up yet): stop, and count this browser as new next time. */
 function refused() {
   url = '';
-  try { Object.keys(localStorage).filter((k) => /^echo-(seen$|live$|once-)/.test(k)).forEach((k) => localStorage.removeItem(k)); } catch { /* private window */ }
-  sessionStorage.removeItem('echo-visit');
+  forget();
 }
 
 /** Adds n to one of today's counters. */
@@ -55,8 +54,8 @@ function add(path, n) {
 }
 /** Counts something only the first time this browser does it. */
 export function countOnce(name) {
-  if (!url || store.get(`echo-once-${name}`)) return;
-  store.set(`echo-once-${name}`, '1');
+  if (!url || !keep || local.get(`echo-once-${name}`)) return;
+  local.set(`echo-once-${name}`, '1');
   count(`once_${name}`);
 }
 
@@ -76,44 +75,56 @@ export function sourceOf({ search, host, referrer }) {
   return SITES.find(([re]) => re.test(from))?.[1] || 'other';
 }
 
+/** One opening of the page. Needs no memory: reloads and clicks within the site show themselves. */
 function visit(touch, lang) {
+  let from = '';
+  try { from = new URL(document.referrer).hostname; } catch { /* opened directly */ }
+  if (performance.getEntriesByType('navigation')[0]?.type === 'reload' || from === location.hostname) return;
+  count('visits');
+  count(`hour_${String(hourOf(Date.now())).padStart(2, '0')}`);
+  count(`src_${sourceOf({ search: location.search, host: location.hostname, referrer: document.referrer })}`);
+  count(`dev_${touch ? 'phone' : 'pc'}`);
+  count(`lang_${lang}`);
+  count(`zone_${(Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown').replaceAll('/', '-').replace(/[^\w-]/g, '')}`);
+}
+/** One person per day, new or returning. Needs a note on the device. */
+function person() {
   const now = Date.now();
   const today = dayKey(now);
-  const seen = JSON.parse(store.get('echo-seen') || 'null') || {};
-  if (seen.last !== today) {
-    count('people');
-    if (!seen.first) count('fresh');
-    else if (dayKey(now - 864e5) === seen.first) count('back1');
-    else if (dayKey(now - 7 * 864e5) === seen.first) count('back7');
-    store.set('echo-seen', JSON.stringify({ first: seen.first || today, last: today }));
-    count(`dev_${touch ? 'phone' : 'pc'}`);
-    count(`lang_${lang}`);
-    count(`zone_${(Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown').replaceAll('/', '-').replace(/[^\w-]/g, '')}`);
-  }
-  if (sessionStorage.getItem('echo-visit')) return; // the same tab, reloaded
-  sessionStorage.setItem('echo-visit', '1');
-  count('visits');
-  count(`hour_${String(hourOf(now)).padStart(2, '0')}`);
-  count(`src_${sourceOf({ search: location.search, host: location.hostname, referrer: document.referrer })}`);
+  let seen = {};
+  try { seen = JSON.parse(local.get('echo-seen')) || {}; } catch { /* unreadable: start again */ }
+  if (seen.last === today) return;
+  count('people');
+  if (!seen.first) count('fresh');
+  else if (dayKey(now - 864e5) === seen.first) count('back1');
+  else if (dayKey(now - 7 * 864e5) === seen.first) count('back7');
+  local.set('echo-seen', JSON.stringify({ first: seen.first || today, last: today }));
 }
 
-/** Starts counting, unless the player or the browser asks not to be counted. */
-export function startStats({ on, touch, lang }) {
+/** Starts counting. `stats` is the player's answer: true, false, or null while there is none. */
+export function startStats({ stats, touch, lang }) {
+  if (stats === false) return void stopStats();
   const test = BUILD_ID === 'test' ? new URLSearchParams(location.search).get('stats') : null;
-  if (NAME !== 'web' || !firebaseConfig || !on || navigator.globalPrivacyControl || store.get('echo-nostats')) return;
+  if (NAME !== 'web' || !firebaseConfig || local.get('echo-nostats')) return;
   if (!test && (BUILD_ID === 'test' || BUILD_ID === 'dev' || /^(localhost|127\.|\[)/.test(location.hostname))) return;
   const base = test || `${firebaseConfig.databaseURL}/stats.json`;
   url = `${base}${base.includes('?') ? '&' : '?'}print=silent&x-http-method-override=PATCH`;
-  visit(touch, lang);
-  if (running) return; // switched off and on again
+  if (!running) visit(touch, lang);
+  keep = stats === true;
+  if (keep) person();
+  if (running) return; // the answer came later, or changed
   running = true;
 
   let active = Date.now();
   for (const type of ['pointerdown', 'pointermove', 'keydown', 'touchstart']) window.addEventListener(type, () => { active = Date.now(); }, { passive: true });
+  let beaten = '';
   const beat = () => {
     if (document.hidden || Date.now() - active > IDLE) return;
     const slot = String(Math.floor(Date.now() / LIVE_SLOT));
-    if (url && store.get('echo-live') !== slot) { store.set('echo-live', slot); add(`live/${slot}`, 1); }
+    if (!url || beaten === slot || (keep && local.get('echo-live') === slot)) return; // or another tab has done it
+    beaten = slot;
+    if (keep) local.set('echo-live', slot);
+    add(`live/${slot}`, 1);
   };
   beat();
   let seconds = 0;
@@ -135,8 +146,10 @@ export function startStats({ on, touch, lang }) {
   window.addEventListener('unhandledrejection', fail);
 }
 
-/** The player's switch in the settings. */
+/** The player said no: count nothing more and remove the notes. */
 export function stopStats() {
   queue = {};
   url = '';
+  keep = false;
+  forget();
 }

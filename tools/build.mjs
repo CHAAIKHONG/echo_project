@@ -75,7 +75,9 @@ export async function build({ platform = 'web', ads = false, debug = false, entr
   await cp(join(root, 'privacy.html'), join(out, 'privacy.html'));
   if (own) {
     const pageStyle = await style('page', await readFile(join(root, 'css/page.css'), 'utf8'));
-    const adScript = ADSENSE_CLIENT ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}" crossorigin="anonymous"></script>` : '';
+    // the ads on the reading pages follow the choice made in the game
+    const chosen = "<script>(window.adsbygoogle=window.adsbygoogle||[]).requestNonPersonalizedAds=1;try{if(JSON.parse(localStorage.getItem('echo-consent')).ads===true)adsbygoogle.requestNonPersonalizedAds=0}catch{}</script>";
+    const adScript = ADSENSE_CLIENT ? `${chosen}<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}" crossorigin="anonymous"></script>` : '';
     for (const name of ['guide.html', 'guide-zh.html']) await writeFile(join(out, name), (await fill(name, pageStyle, '')).replace('<!--ADS-->', address(name) + account + adScript));
     if (SITE_URL) {
       await writeFile(join(out, 'robots.txt'), `User-agent: *\nDisallow: /admin\nSitemap: ${SITE_URL}sitemap.xml\n`);

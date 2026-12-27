@@ -215,8 +215,10 @@ function draw() {
   const oldPlays = total(group(before, 'play'), 'tutorial');
   const oldWins = total(group(before, 'win'), 'tutorial');
   const oldPeople = sum(before, 'people');
-  const stay = people ? sum(days, 'time') / people : 0;
-  const oldStay = oldPeople ? sum(before, 'time') / oldPeople : 0;
+  const visits = sum(days, 'visits');
+  const oldVisits = sum(before, 'visits');
+  const stay = visits ? sum(days, 'time') / visits : 0;
+  const oldStay = oldVisits ? sum(before, 'time') / oldVisits : 0;
   const newBefore = sum(dates(range, 1), 'fresh');
   const labels = range === 1 ? [] : days.map(shortDay);
   const chartDays = range === 1 ? dates(7) : days; // one column would say nothing
@@ -241,16 +243,16 @@ function draw() {
       data.ready && !Object.keys(data.days).length ? h('p', { class: 'banner' }, '还没有数据。规则已经生效，等有人打开游戏网页，这里就会自动出现数字。') : null,
       liveNow(),
       h('section', { class: 'wide' }, h('dl', { class: 'tiles' },
-        tile({ label: '访客', now: people, was: was(oldPeople), note: '每天不同的人，加起来' }),
-        tile({ label: '第一次来的人', now: sum(days, 'fresh'), was: was(sum(before, 'fresh')), note: '没来过的浏览器' }),
+        tile({ label: '打开网页', now: visits, was: was(oldVisits), note: '一共打开几次' }),
+        tile({ label: '访客', now: people, was: was(oldPeople), note: '只算接受 Cookie 的人' }),
         tile({ label: '开了几局', now: plays, was: was(oldPlays), note: '不算新手教学' }),
         tile({ label: '过关率', now: plays ? wins / plays : 0, was: was(oldPlays ? oldWins / oldPlays : 0), note: '过关 ÷ 开局', show: (x) => (plays ? percent(x, 1) : '—'), rate: true }),
-        tile({ label: '每人玩多久', now: stay, was: was(oldStay), note: '一天里，每个访客平均', show: (x) => (x ? minutes(x) : '—') }),
+        tile({ label: '每次玩多久', now: stay, was: was(oldStay), note: '每打开一次，平均', show: (x) => (x ? minutes(x) : '—') }),
         tile({ label: '隔天再回来', now: newBefore ? sum(days, 'back1') / newBefore : 0, note: '昨天第一次来，今天又来', show: (x) => (newBefore ? percent(x, 1) : '—') }))),
-      figure({ id: 'people', title: '每天的访客', legend: series, plot: columns({ labels: chartLabels, series, name: '每天的访客' }), head: ['日期', '第一次来', '回来的人', '一共'], rows: chartDays.map((d, i) => [d, fresh[i], back[i], fresh[i] + back[i]]).reverse() }),
+      figure({ id: 'people', title: '每天的访客', note: '只算按了接受 Cookie 的人，真正的人数会多一点。', legend: series, plot: columns({ labels: chartLabels, series, name: '每天的访客' }), head: ['日期', '第一次来', '回来的人', '一共'], rows: chartDays.map((d, i) => [d, fresh[i], back[i], fresh[i] + back[i]]).reverse() }),
       figure({ id: 'games', title: '每天开了几局', plot: columns({ labels: chartLabels, series: [{ name: '开局', color: 'var(--one)', values: games }], name: '每天开局' }), head: ['日期', '开局'], rows: chartDays.map((d, i) => [d, games[i]]).reverse() }),
       cases(days),
-      h('section', null, h('h2', null, '新玩家走到哪里'), h('p', { class: 'note' }, '哪一步突然变少，就是哪一步要改。'),
+      h('section', null, h('h2', null, '新玩家走到哪里'), h('p', { class: 'note' }, '哪一步突然变少，就是哪一步要改。只算接受 Cookie 的人。'),
         bars(funnel.map((f) => ({ ...f, tip: [[`第一次来的人里的 ${percent(f.n, funnel[0].n)}`, fmt(f.n)]] })))),
       h('section', null, h('h2', null, '从哪里来'), bars(listOf(days, 'src', (k) => NAMES.src[k] || k))),
       h('section', null, h('h2', null, '在哪个地区'), h('p', { class: 'note' }, '看电脑或手机的时区，只是大概。'), bars(listOf(days, 'zone', place))),
@@ -361,7 +363,7 @@ function demo() {
     const weekend = [0, 6].includes(new Date(d).getUTCDay()) ? 1.5 : 1;
     const people = Math.round((20 + i * 0.7) * weekend * (0.75 + rand() * 0.5));
     const fresh = pick(people, 0.62);
-    const day = { people, fresh, visits: pick(people, 1.4), back1: pick(fresh, 0.21), back7: pick(fresh, 0.08), time: pick(people, 840), err: pick(people, 0.01), once_tutorial: pick(fresh, 0.86), once_trained: pick(fresh, 0.71), once_play: pick(fresh, 0.62), once_win: pick(fresh, 0.41), dev_phone: pick(people, 0.58), dev_pc: pick(people, 0.42), lang_zh: pick(people, 0.66), lang_en: pick(people, 0.34), room_new: pick(people, 0.2), room_join: pick(people, 0.27), room_back: pick(people, 0.09), ad_ask: 0 };
+    const day = { people, fresh, visits: pick(people, 1.4), back1: pick(fresh, 0.21), back7: pick(fresh, 0.08), time: pick(people, 840), err: pick(people, 0.01), once_tutorial: pick(fresh, 0.86), once_trained: pick(fresh, 0.71), once_play: pick(fresh, 0.62), once_win: pick(fresh, 0.41), dev_phone: pick(people, 0.81), dev_pc: pick(people, 0.59), lang_zh: pick(people, 0.92), lang_en: pick(people, 0.48), room_new: pick(people, 0.2), room_join: pick(people, 0.27), room_back: pick(people, 0.09), ad_ask: 0 };
     for (const [k, x] of Object.entries({ direct: 0.35, invite: 0.28, search: 0.12, tiktok: 0.1, facebook: 0.08, reddit: 0.04, other: 0.03 })) day[`src_${k}`] = pick(people, x);
     for (const [k, x] of Object.entries({ 'Asia-Kuala_Lumpur': 0.42, 'Asia-Singapore': 0.18, 'Asia-Shanghai': 0.12, 'Asia-Taipei': 0.09, 'America-New_York': 0.08, 'Europe-London': 0.05, 'Asia-Tokyo': 0.04 })) day[`zone_${k}`] = pick(people, x);
     for (const [k, x] of Object.entries({ 1: 0.7, 2: 0.42, 3: 0.12, 4: 0.09, 5: 0.02, 6: 0.02 })) day[`team_${k}`] = pick(people, x);
